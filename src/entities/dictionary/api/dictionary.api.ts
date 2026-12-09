@@ -1,4 +1,5 @@
 import { supabase } from '../../../shared/api/supabase'
+import { invalidateCache } from '../../../shared/lib/cache'
 import type {
   DictionaryPayload,
   DictionaryRecord,
@@ -35,6 +36,7 @@ export async function saveDictionaryRecord(
     ? await supabase.from(table).update(payload).eq('id', id)
     : await supabase.from(table).insert(payload as never)
   if (result.error) throw result.error
+  if (table === 'trainers') invalidateCache('trainers')
 }
 
 export async function deleteDictionaryRecord(
@@ -43,4 +45,5 @@ export async function deleteDictionaryRecord(
 ): Promise<void> {
   const { error } = await supabase.from(table).delete().eq('id', id)
   if (error) throw error
+  if (table === 'trainers') invalidateCache('trainers')
 }

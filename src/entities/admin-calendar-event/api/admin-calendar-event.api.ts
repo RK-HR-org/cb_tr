@@ -19,7 +19,11 @@ const EVENT_FIELDS = `
 
 const EVENT_LIST_FIELDS = `
   ${EVENT_FIELDS},
-  project_names (name, audit_index, color), activity_types (name), delivery_formats (name), recurrence_types (name)
+  project_names (
+    name, audit_index, color, target_audience, participant_count,
+    lead_methodologist:trainers!project_names_lead_methodologist_id_fkey (full_name)
+  ),
+  activity_types (name), delivery_formats (name), recurrence_types (name)
 `
 
 export async function listAdminCalendarEvents(): Promise<AdminCalendarEventListItem[]> {
