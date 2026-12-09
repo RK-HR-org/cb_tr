@@ -124,7 +124,7 @@ export function downloadAdminEventsXlsx(
   return rows.length
 }
 
-export function downloadAdminEventsOrgXlsx(
+export function downloadAdminEventsOrgXlsxLegacy(
   events: AdminCalendarEventListItem[],
   trainerNamesByEventId: ReadonlyMap<number, string[]>,
   year = DEFAULT_ADMIN_EVENTS_EXPORT_YEAR,
@@ -159,5 +159,91 @@ export function downloadAdminEventsOrgXlsx(
   XLSX.utils.book_append_sheet(workbook, worksheet, 'Мероприятия')
   XLSX.writeFile(workbook, `meropriyatiya-org-${year}.xlsx`)
 
+  return rows.length
+}
+
+const ORG_EXPORT_COLUMNS_V2 = [
+  'ФИО организатор',
+  'ФИО руководителя проекта/программы/куратора модуля',
+  'ФИО 1 тренера',
+  'ФИО 2 тренера',
+  'Код программы',
+  'Программа',
+  'Отв. за организацию (Управление организации мероприятий (УОМ), Организационный отдел (ОО), ГУ (выбрать ГУ по ЦФО, ДГУ, СГУ, СЗГУ, УГУ, ЮГУ, ВВГУ))',
+  'Формат',
+  'Дата начала',
+  'Дата окончания',
+  'Время начала',
+  'Время завершения',
+  'Длительность, дни',
+  'Длительность, часы',
+  'Целевая аудитория',
+  'Численность группы (чел.)',
+  'Примечание',
+  'Дата корректировки',
+  'Суть корректировки',
+  'Внесено в ПГЦО',
+] as const
+
+function exportDate(value: string | null): string {
+  if (!value) return ''
+  if (!value.includes('T')) return formatDateOnly(value)
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  const localDate = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+  return formatDateOnly(localDate)
+}
+
+function exportTime(value: string | null): string {
+  if (!value) return ''
+  const date = new Date(value)
+  return Number.isNaN(date.getTime())
+    ? ''
+    : `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+}
+
+export function downloadAdminEventsOrgXlsx(
+  events: AdminCalendarEventListItem[],
+  trainerNamesByEventId: ReadonlyMap<number, string[]>,
+  year = DEFAULT_ADMIN_EVENTS_EXPORT_YEAR,
+): number {
+  const rows = filterAdminEventsForYear(events, year).map(event => {
+    const schedule = eventExportSchedule(event)
+    const trainers = trainerNamesByEventId.get(event.id) || []
+    const start = event.start_datetime ? new Date(event.start_datetime) : null
+    const end = event.end_datetime ? new Date(event.end_datetime) : null
+    const durationHours = start && end
+      ? Math.round(((end.getTime() - start.getTime()) / 3600000) * 100) / 100
+      : ''
+
+    return {
+      'ФИО организатор': '',
+      'ФИО руководителя проекта/программы/куратора модуля': event.project_names?.lead_methodologist?.full_name?.trim() || '',
+      'ФИО 1 тренера': trainers[0] || '',
+      'ФИО 2 тренера': trainers[1] || '',
+      'Код программы': event.project_names?.audit_index?.trim() || '',
+      'Программа': event.project_names?.name?.trim() || '',
+      'Отв. за организацию (Управление организации мероприятий (УОМ), Организационный отдел (ОО), ГУ (выбрать ГУ по ЦФО, ДГУ, СГУ, СЗГУ, УГУ, ЮГУ, ВВГУ))': '',
+      'Формат': event.delivery_formats?.name?.trim() || '',
+      'Дата начала': event.start_datetime ? exportDate(start?.toISOString() || null) : exportDate(event.start_date),
+      'Дата окончания': event.end_datetime ? exportDate(end?.toISOString() || null) : exportDate(event.end_date),
+      'Время начала': event.start_datetime ? exportTime(event.start_datetime) : '',
+      'Время завершения': event.end_datetime ? exportTime(event.end_datetime) : '',
+      'Длительность, дни': schedule.days,
+      'Длительность, часы': durationHours,
+      'Целевая аудитория': event.project_names?.target_audience?.trim() || '',
+      'Численность группы (чел.)': event.project_names?.participant_count ?? '',
+      'Примечание': '',
+      'Дата корректировки': '',
+      'Суть корректировки': '',
+      'Внесено в ПГЦО': '',
+    }
+  })
+
+  const worksheet = XLSX.utils.json_to_sheet(rows, { header: [...ORG_EXPORT_COLUMNS_V2] })
+  worksheet['!cols'] = ORG_EXPORT_COLUMNS_V2.map(() => ({ wch: 22 }))
+  const workbook = XLSX.utils.book_new()
+  XLSX.utils.book_append_sheet(workbook, worksheet, 'Мероприятия')
+  XLSX.writeFile(workbook, `meropriyatiya-org-${year}.xlsx`)
   return rows.length
 }

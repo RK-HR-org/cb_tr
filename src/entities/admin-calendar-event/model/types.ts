@@ -26,7 +26,14 @@ export type AdminCalendarEventRecord = {
 }
 
 export type AdminCalendarEventListItem = AdminCalendarEventRecord & {
-  project_names?: { name?: string; audit_index?: string | null; color?: string | null } | null
+  project_names?: {
+    name?: string
+    audit_index?: string | null
+    color?: string | null
+    target_audience?: string | null
+    participant_count?: number | null
+    lead_methodologist?: { full_name?: string | null } | null
+  } | null
   activity_types?: { name?: string } | null
   delivery_formats?: { name?: string } | null
   recurrence_types?: { name?: string } | null
