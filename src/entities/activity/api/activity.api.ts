@@ -248,6 +248,7 @@ type GanttRpcRow = {
   trainer_full_name: string | null
   activity_type_name: string | null
   delivery_format_name: string | null
+  location_name: string | null
   role_name: string | null
   project_type_name: string | null
   recurrence_type_name: string | null
@@ -297,6 +298,7 @@ function mapGanttRow(row: GanttRpcRow): GanttActivityItem {
     trainers: { full_name: row.trainer_full_name ?? undefined },
     activity_types: named(row.activity_type_name),
     delivery_formats: named(row.delivery_format_name),
+    locations: named(row.location_name),
     roles: named(row.role_name),
     project_types: named(row.project_type_name),
     recurrence_types: named(row.recurrence_type_name),
@@ -314,7 +316,7 @@ export async function listGanttActivities(options: {
 
   while (true) {
     const { data, error } = await supabase
-      .rpc('list_gantt_activities', {
+      .rpc('list_gantt_activities_with_location', {
         p_from: options.from,
         p_to: options.to,
       })

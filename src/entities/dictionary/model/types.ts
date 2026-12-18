@@ -6,6 +6,7 @@ export type DictionaryTable =
   | 'activity_types'
   | 'delivery_formats'
   | 'recurrence_types'
+  | 'locations'
   | 'cities'
   | 'divisions'
   | 'directions'

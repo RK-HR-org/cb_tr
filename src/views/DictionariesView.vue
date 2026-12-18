@@ -94,7 +94,12 @@ function textCol(title: string, key: string) {
   }
 }
 
-function makeActions(handleEdit: any, handleDelete: any, deleteMsg = 'Удалить эту запись?') {
+function makeActions(
+  handleEdit: any,
+  handleDelete: any,
+  deleteMsg = 'Удалить эту запись?',
+  allowDelete = true,
+) {
   return {
     title: 'Действия',
     key: 'actions',
@@ -103,10 +108,12 @@ function makeActions(handleEdit: any, handleDelete: any, deleteMsg = 'Удали
       return h(NSpace, null, {
         default: () => [
           h(NButton, { size: 'small', onClick: () => handleEdit(row) }, { icon: () => h(EditIcon) }),
-          h(NPopconfirm, { onPositiveClick: () => handleDelete(row.id) }, {
-            trigger: () => h(NButton, { size: 'small', type: 'error' }, { icon: () => h(DeleteIcon) }),
-            default: () => deleteMsg
-          })
+          ...(allowDelete ? [
+            h(NPopconfirm, { onPositiveClick: () => handleDelete(row.id) }, {
+              trigger: () => h(NButton, { size: 'small', type: 'error' }, { icon: () => h(DeleteIcon) }),
+              default: () => deleteMsg
+            })
+          ] : [])
         ]
       })
     }
@@ -241,6 +248,20 @@ const dictConfigs: Record<string, any> = {
       textCol('Город', 'name'),
       activeCol(),
       makeActions(handleEdit, handleDelete)
+    ]
+  },
+  locations: {
+    title: 'Локации',
+    table: 'locations',
+    labelField: 'name',
+    hasWeight: false,
+    hasDescription: false,
+    hasActive: true,
+    columns: (handleEdit: any, handleDelete: any): DataTableColumns<any> => [
+      idCol(),
+      textCol('Локация', 'name'),
+      activeCol(),
+      makeActions(handleEdit, handleDelete, undefined, false)
     ]
   },
   divisions: {
@@ -494,7 +515,7 @@ async function handleSave() {
   }
 
   const payload: DictionaryPayload = {}
-  payload[config.labelField] = nameValue
+  payload[config.labelField] = activeTab.value === 'locations' ? nameValue.trim() : nameValue
 
   if (config.hasDescription) payload.description = formData.value.description
   if (config.hasWeight) payload.weight = formData.value.weight
@@ -671,7 +692,10 @@ onMounted(() => {
         </n-form-item>
 
         <!-- Активен (только для словарей с активностью) -->
-        <n-form-item v-if="currentConfig.hasActive" label="Активен (виден тренерам в форме)">
+        <n-form-item
+          v-if="currentConfig.hasActive"
+          :label="activeTab === 'locations' ? 'Активна для новых мероприятий' : 'Активен (виден тренерам в форме)'"
+        >
           <n-switch v-model:value="formData.is_active" />
         </n-form-item>
 

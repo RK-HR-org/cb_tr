@@ -222,6 +222,7 @@ export type AdminCalendarEventRow = {
   activity_type_id: number | null
   delivery_format_id: number | null
   recurrence_type_id: number | null
+  location_id: number | null
   title: string
   required_trainer_count: number
   start_datetime: string | null
@@ -247,6 +248,7 @@ export type AdminCalendarEventInsert = {
   activity_type_id?: number | null
   delivery_format_id?: number | null
   recurrence_type_id?: number | null
+  location_id?: number | null
   title: string
   required_trainer_count?: number
   start_datetime?: string | null
@@ -354,6 +356,7 @@ export type Database = {
         }
       >
       cities: TableDefinition<ActiveNamedRow, ActiveNamedInsert>
+      locations: TableDefinition<ActiveNamedRow, ActiveNamedInsert>
       divisions: TableDefinition<ActiveNamedRow, ActiveNamedInsert>
       directions: TableDefinition<
         ActiveNamedRow & { description: string | null },
@@ -486,6 +489,44 @@ export type Database = {
           trainer_full_name: string | null
           activity_type_name: string | null
           delivery_format_name: string | null
+          role_name: string | null
+          project_type_name: string | null
+          recurrence_type_name: string | null
+        }[]
+      }
+      list_gantt_activities_with_location: {
+        Args: {
+          p_from: string
+          p_to: string
+        }
+        Returns: {
+          id: number
+          trainer_id: number
+          approval_status: string | null
+          event_group_id: string | null
+          project_type_id: number | null
+          project_main_id: number | null
+          project_sub: string | null
+          role_id: number | null
+          activity_type_id: number | null
+          delivery_format_id: number | null
+          recurrence_type_id: number | null
+          start_datetime: string | null
+          end_datetime: string | null
+          start_date: string | null
+          end_date: string | null
+          source_type: string | null
+          source_schedule_key: string | null
+          source_event_key: string | null
+          is_duplicate: boolean | null
+          task_desc: string | null
+          comments: string | null
+          project_name: string | null
+          project_color: string | null
+          trainer_full_name: string | null
+          activity_type_name: string | null
+          delivery_format_name: string | null
+          location_name: string | null
           role_name: string | null
           project_type_name: string | null
           recurrence_type_name: string | null

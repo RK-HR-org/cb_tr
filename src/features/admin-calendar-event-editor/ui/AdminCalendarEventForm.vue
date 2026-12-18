@@ -5,9 +5,11 @@ import {
 } from 'naive-ui'
 import type { AdminCalendarEventFormValues } from '../../../entities/admin-calendar-event'
 import type { ActivityReferences } from '../../../entities/activity/api/activity.api'
+import type { SelectOption } from '../../../shared/types'
 
 withDefaults(defineProps<{
   references: ActivityReferences
+  locations: SelectOption[]
   compact?: boolean
   recurring?: boolean
   editingOccurrence?: boolean
@@ -51,6 +53,12 @@ const model = defineModel<AdminCalendarEventFormValues>({ required: true })
         <NFormItem label="Формат проведения">
           <NSelect v-model:value="model.delivery_format_id" :options="references.deliveryFormats"
             placeholder="Выберите формат" clearable />
+        </NFormItem>
+      </NGridItem>
+      <NGridItem>
+        <NFormItem label="Локация">
+          <NSelect v-model:value="model.location_id" :options="locations"
+            placeholder="Не выбрана" filterable clearable />
         </NFormItem>
       </NGridItem>
     </NGrid>
