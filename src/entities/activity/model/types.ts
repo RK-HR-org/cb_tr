@@ -45,6 +45,7 @@ export type ActivityListItem = ActivityRecord & {
   roles?: NamedRelation
   activity_types?: NamedRelation
   delivery_formats?: NamedRelation
+  locations?: NamedRelation
   recurrence_types?: NamedRelation
 }
 

@@ -61,6 +61,8 @@ import {
 } from '../shared/lib/date'
 import type { SelectOption } from '../shared/types'
 
+const CENTRAL_LOCATION_ID = 2
+
 const auth = useAuthStore()
 const message = useMessage()
 const themeVars = useThemeVars()
@@ -248,6 +250,9 @@ const administratorEvents = computed<EventInput[]>(() =>
       : record.end_date ? toExclusiveEndDate(record.end_date) : null
     if (!start || !end) return []
     const color = eventColor(record.project_main_id, record.project_names)
+    const classNames = record.location_id === CENTRAL_LOCATION_ID
+      ? ['event-central-location']
+      : []
     return [{
       id: 'admin-event-' + record.id,
       title: adminEventTitle(record),
@@ -256,6 +261,7 @@ const administratorEvents = computed<EventInput[]>(() =>
       allDay: !timed,
       backgroundColor: color,
       borderColor: color,
+      classNames,
       editable: isAdmin.value,
       extendedProps: { adminEvent: record },
     }]
@@ -693,6 +699,21 @@ onBeforeUnmount(() => mediaQuery.removeEventListener('change', handleMedia))
 :deep(.fc-event.event-rejected) {
   border-style: solid !important;
   border-width: 2px !important;
+}
+:deep(.fc-event.event-central-location) {
+  position: relative;
+  overflow: visible;
+}
+:deep(.fc-event.event-central-location::after) {
+  content: '★';
+  position: absolute;
+  top: -7px;
+  right: -3px;
+  z-index: 3;
+  color: #dc2626;
+  font-size: 13px;
+  line-height: 1;
+  text-shadow: 0 0 1px #fff;
 }
 @media (max-width:700px) {
   .calendar-heading,.calendar-actions { align-items:stretch; flex-direction:column }

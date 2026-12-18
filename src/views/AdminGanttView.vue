@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, onMounted } from 'vue'
+import { computed, nextTick, ref, onBeforeUnmount, onMounted } from 'vue'
 import { DashboardLayout } from '../widgets/dashboard-layout'
 import { ActivityEditorModal } from '../features/activity-editor'
 import { useMessage, useThemeVars, NButton, NButtonGroup, NCard, NDatePicker, NEmpty, NSpin, NText, NTooltip } from 'naive-ui'
@@ -26,10 +26,13 @@ import { ProductionCalendarBands } from '../features/production-calendar-gantt'
 import { useAuthStore } from '../stores/auth'
 import { toLocalDateString } from '../shared/lib/date'
 
+const CENTRAL_LOCATION_NAME = 'ЦА'
+
 const authStore = useAuthStore()
 const router = useRouter()
 const message = useMessage()
 const themeVars = useThemeVars()
+let centralLocationMarkerObserver: MutationObserver | null = null
 const isAdmin = computed(() => authStore.profile?.role === 'admin')
 const currentTrainerId = computed(() => {
   if (isAdmin.value) return null
@@ -234,6 +237,47 @@ function applyGanttItems() {
     projectItems.map(item => item.event_group_id || `row-${item.id}`),
   ).size
   rows.value = buildRows(projectItems, trainerRecords.value)
+  void nextTick(scheduleCentralLocationMarkers)
+}
+
+function scheduleCentralLocationMarkers() {
+  void nextTick(() => {
+    observeCentralLocationBars()
+    markCentralLocationBars()
+    requestAnimationFrame(() => {
+      markCentralLocationBars()
+      requestAnimationFrame(markCentralLocationBars)
+    })
+    window.setTimeout(markCentralLocationBars, 100)
+    window.setTimeout(markCentralLocationBars, 500)
+  })
+}
+
+function markCentralLocationBars() {
+  const centralTaskIds = new Set(
+    ganttItems.value
+      .filter(item => item.locations?.name === CENTRAL_LOCATION_NAME)
+      .map(item => String(item.id)),
+  )
+
+  document.querySelectorAll<HTMLElement>('.gantt-bar[data-id]').forEach((bar) => {
+    bar.classList.toggle(
+      'gantt-bar-central-location',
+      centralTaskIds.has(bar.dataset.id || ''),
+    )
+  })
+}
+
+function observeCentralLocationBars() {
+  const root = document.querySelector('.gantt-shell')
+  if (!root) return
+
+  centralLocationMarkerObserver?.disconnect()
+  centralLocationMarkerObserver = new MutationObserver(() => {
+    markCentralLocationBars()
+  })
+  centralLocationMarkerObserver.observe(root, { childList: true, subtree: true })
+  markCentralLocationBars()
 }
 
 async function fetchGanttWindow(from: string, to: string) {
@@ -442,6 +486,7 @@ function buildRows(items: any[], trainerRecords: any[]): GanttRowData[] {
         description,
         activity: item.activity_types?.name || '',
         format: item.delivery_formats?.name || '',
+        location: item.locations?.name || '',
         role: item.roles?.name || '',
         start: range.displayStart,
         end: range.displayEnd,
@@ -506,7 +551,13 @@ function editTask(event: GanttTaskEvent) {
 }
 
 onMounted(() => {
+  void nextTick(observeCentralLocationBars)
   loadGanttData({ replace: true, scrollToToday: true })
+})
+
+onBeforeUnmount(() => {
+  centralLocationMarkerObserver?.disconnect()
+  centralLocationMarkerObserver = null
 })
 </script>
 
@@ -638,6 +689,7 @@ onMounted(() => {
                 <span v-if="tooltipValue(task, 'role')"><b>Роль:</b> {{ tooltipValue(task, 'role') }}</span>
                 <span v-if="tooltipValue(task, 'activity')"><b>Активность:</b> {{ tooltipValue(task, 'activity') }}</span>
                 <span v-if="tooltipValue(task, 'format')"><b>Формат:</b> {{ tooltipValue(task, 'format') }}</span>
+                <span v-if="tooltipValue(task, 'location')"><b>Локация:</b> {{ tooltipValue(task, 'location') }}</span>
                 <span v-if="tooltipValue(task, 'description')"><b>Описание:</b> {{ tooltipValue(task, 'description') }}</span>
                 <span><b>Период:</b> {{ tooltipValue(task, 'start') }} — {{ tooltipValue(task, 'end') }}</span>
                 <span v-if="tooltipValue(task, 'pendingChangeType') || tooltipValue(task, 'approvalStatus') === 'pending'">
@@ -745,6 +797,23 @@ onMounted(() => {
 .task-tooltip strong {
   margin-bottom: 3px;
   font-size: 13px;
+}
+
+:deep(.gantt-bar.gantt-bar-central-location) {
+  overflow: visible;
+  border-left: 4px solid #dc2626;
+  border-right: 4px solid #dc2626;
+}
+:deep(.gantt-bar.gantt-bar-central-location::after) {
+  content: '★';
+  position: absolute;
+  top: -7px;
+  right: -3px;
+  z-index: 3;
+  color: #dc2626;
+  font-size: 13px;
+  line-height: 1;
+  text-shadow: 0 0 1px #fff;
 }
 
 .project-summary-bar {
