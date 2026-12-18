@@ -222,6 +222,7 @@ export type AdminCalendarEventRow = {
   activity_type_id: number | null
   delivery_format_id: number | null
   recurrence_type_id: number | null
+  location_id: number | null
   title: string
   required_trainer_count: number
   start_datetime: string | null
@@ -247,6 +248,7 @@ export type AdminCalendarEventInsert = {
   activity_type_id?: number | null
   delivery_format_id?: number | null
   recurrence_type_id?: number | null
+  location_id?: number | null
   title: string
   required_trainer_count?: number
   start_datetime?: string | null
@@ -354,6 +356,7 @@ export type Database = {
         }
       >
       cities: TableDefinition<ActiveNamedRow, ActiveNamedInsert>
+      locations: TableDefinition<ActiveNamedRow, ActiveNamedInsert>
       divisions: TableDefinition<ActiveNamedRow, ActiveNamedInsert>
       directions: TableDefinition<
         ActiveNamedRow & { description: string | null },

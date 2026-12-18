@@ -2,6 +2,7 @@ import { supabase } from '../../../shared/api/supabase'
 import { toLocalDateString } from '../../../shared/lib/date'
 import { listProductionCalendarDays } from '../../production-calendar'
 import { formSchedulePayload } from '../model/form'
+import type { SelectOption } from '../../../shared/types'
 import type {
   AdminCalendarEventFormValues,
   AdminCalendarEventListItem,
@@ -12,7 +13,7 @@ import type {
 
 const EVENT_FIELDS = `
   id, series_id, copied_from_event_id, trainer_event_group_id, program_schedule_id, program_schedule_module_id, project_main_id, activity_type_id,
-  delivery_format_id, recurrence_type_id, title, required_trainer_count,
+  delivery_format_id, recurrence_type_id, location_id, title, required_trainer_count,
   start_datetime, end_datetime, start_date, end_date, recurrence_until,
   occurrence_index, description, comments, created_at, updated_at
 `
@@ -23,8 +24,28 @@ const EVENT_LIST_FIELDS = `
     name, audit_index, color, target_audience, participant_count,
     lead_methodologist:trainers!project_names_lead_methodologist_id_fkey (full_name)
   ),
-  activity_types (name), delivery_formats (name), recurrence_types (name)
+  activity_types (name), delivery_formats (name), recurrence_types (name), locations (name)
 `
+
+export async function listAdminCalendarEventLocationOptions(
+  currentLocationId: number | null = null,
+): Promise<SelectOption[]> {
+  let query = supabase
+    .from('locations')
+    .select('id, name, is_active')
+    .order('name')
+
+  query = currentLocationId === null
+    ? query.eq('is_active', true)
+    : query.or(`is_active.eq.true,id.eq.${currentLocationId}`)
+
+  const { data, error } = await query
+  if (error) throw error
+  return (data || []).map(location => ({
+    value: location.id,
+    label: location.is_active ? location.name : `${location.name} (неактивна)`,
+  }))
+}
 
 export async function listAdminCalendarEvents(): Promise<AdminCalendarEventListItem[]> {
   const { data, error } = await supabase
@@ -176,6 +197,7 @@ async function buildOccurrencePayloads(
     activity_type_id: form.activity_type_id,
     delivery_format_id: form.delivery_format_id,
     recurrence_type_id: form.recurrence_type_id,
+    location_id: form.location_id,
     title: form.title.trim(),
     required_trainer_count: form.required_trainer_count!,
     recurrence_until: recurrenceKind === 'once'
@@ -274,6 +296,7 @@ export async function saveAdminCalendarEvent(command: {
         activity_type_id: command.form.activity_type_id,
         delivery_format_id: command.form.delivery_format_id,
         recurrence_type_id: command.form.recurrence_type_id,
+        location_id: command.form.location_id,
         title: command.form.title.trim(),
         required_trainer_count: command.form.required_trainer_count!,
         recurrence_until: current.recurrence_until,

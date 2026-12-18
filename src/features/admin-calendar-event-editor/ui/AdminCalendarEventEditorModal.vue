@@ -4,7 +4,7 @@ import { NButton, NModal, NPopconfirm, NSpin, useMessage } from 'naive-ui'
 import {
   adminCalendarEventToForm, createAdminCalendarEventForm, defaultRecurrenceUntil,
   deleteAdminCalendarEvent, getAdminCalendarEvent, getAdminCalendarEventTrainerIds,
-  listFutureAdminCalendarEventIds, recurrenceKindFromLabel,
+  listAdminCalendarEventLocationOptions, listFutureAdminCalendarEventIds, recurrenceKindFromLabel,
   saveAdminCalendarEvent, validateAdminCalendarEventForm,
   syncAdminCalendarEventTrainers,
   type AdminCalendarEventFormValues, type AdminCalendarEventRecord,
@@ -32,6 +32,7 @@ const compact = ref(window.matchMedia('(max-width: 700px)').matches)
 const currentRecord = ref<AdminCalendarEventRecord | null>(null)
 const references = ref<ActivityReferences>(emptyReferences())
 const trainerOptions = ref<SelectOption[]>([])
+const locationOptions = ref<SelectOption[]>([])
 const form = ref<AdminCalendarEventFormValues>(createAdminCalendarEventForm())
 const recurrenceLabel = computed(() => references.value.recurrenceTypes
   .find(option => option.value === form.value.recurrence_type_id)?.label)
@@ -60,10 +61,12 @@ async function prepareEditor() {
       const record = await getAdminCalendarEvent(props.recordId)
       currentRecord.value = record
       form.value = adminCalendarEventToForm(record)
+      locationOptions.value = await listAdminCalendarEventLocationOptions(record.location_id)
       form.value.trainer_ids = await getAdminCalendarEventTrainerIds(record.id)
     } else {
       currentRecord.value = null
       form.value = createAdminCalendarEventForm(props.initialSchedule)
+      locationOptions.value = await listAdminCalendarEventLocationOptions()
     }
   } catch (error: unknown) {
     const reason = error instanceof Error ? error.message : 'Неизвестная ошибка'
@@ -154,7 +157,7 @@ async function performDelete(futureSeries: boolean) {
     :bordered="false" @update:show="emit('update:show', $event)">
     <div v-if="loading" class="editor-loading"><NSpin size="large" description="Загрузка мероприятия…" /></div>
     <template v-else>
-      <AdminCalendarEventForm v-model="form" :references="references" :compact="compact"
+      <AdminCalendarEventForm v-model="form" :references="references" :locations="locationOptions" :compact="compact"
         :recurring="recurring" :editing-occurrence="Boolean(props.recordId && !copyMode)" />
       <div class="trainer-assignment">
         <div class="trainer-assignment-heading">

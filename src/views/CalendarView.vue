@@ -169,6 +169,7 @@ function adminEventTitle(record: AdminCalendarEventListItem): string {
   const parts = [record.title]
   if (duration) parts.push(duration)
   parts.push(`тренеров: ${record.required_trainer_count}`)
+  if (record.locations?.name) parts.push(record.locations.name)
   return parts.join(' · ')
 }
 

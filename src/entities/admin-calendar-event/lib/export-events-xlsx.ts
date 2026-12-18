@@ -19,7 +19,7 @@ const EXPORT_COLUMNS = [
   'Формат',
 ] as const
 
-const ORG_EXPORT_COLUMNS = [...EXPORT_COLUMNS, 'Тренеры'] as const
+const ORG_EXPORT_COLUMNS = [...EXPORT_COLUMNS, 'Тренеры', 'Локация'] as const
 
 const MS_PER_DAY = 86400000
 
@@ -103,10 +103,11 @@ export function downloadAdminEventsXlsx(
       'Количество дней': schedule.days,
       'Количество тренеров': event.required_trainer_count,
       'Формат': event.delivery_formats?.name?.trim() || '-',
+      'Локация': event.locations?.name?.trim() || '-',
     }
   })
 
-  const worksheet = XLSX.utils.json_to_sheet(rows, { header: [...EXPORT_COLUMNS] })
+  const worksheet = XLSX.utils.json_to_sheet(rows, { header: [...EXPORT_COLUMNS, 'Локация'] })
   worksheet['!cols'] = [
     { wch: 10 },
     { wch: 40 },
@@ -115,6 +116,7 @@ export function downloadAdminEventsXlsx(
     { wch: 16 },
     { wch: 22 },
     { wch: 24 },
+    { wch: 28 },
   ]
 
   const workbook = XLSX.utils.book_new()
@@ -140,6 +142,7 @@ export function downloadAdminEventsOrgXlsxLegacy(
       'Количество тренеров': event.required_trainer_count,
       'Формат': event.delivery_formats?.name?.trim() || '-',
       'Тренеры': trainerNamesByEventId.get(event.id)?.join(', ') || '-',
+      'Локация': event.locations?.name?.trim() || '-',
     }
   })
 
@@ -153,6 +156,7 @@ export function downloadAdminEventsOrgXlsxLegacy(
     { wch: 22 },
     { wch: 24 },
     { wch: 40 },
+    { wch: 28 },
   ]
 
   const workbook = XLSX.utils.book_new()
@@ -183,6 +187,7 @@ const ORG_EXPORT_COLUMNS_V2 = [
   'Дата корректировки',
   'Суть корректировки',
   'Внесено в ПГЦО',
+  'Локация',
 ] as const
 
 function exportDate(value: string | null): string {
@@ -237,6 +242,7 @@ export function downloadAdminEventsOrgXlsx(
       'Дата корректировки': '',
       'Суть корректировки': '',
       'Внесено в ПГЦО': '',
+      'Локация': event.locations?.name?.trim() || '',
     }
   })
 

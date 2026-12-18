@@ -11,6 +11,7 @@ export type AdminCalendarEventRecord = {
   activity_type_id: number | null
   delivery_format_id: number | null
   recurrence_type_id: number | null
+  location_id: number | null
   title: string
   required_trainer_count: number
   start_datetime: string | null
@@ -34,6 +35,7 @@ export type AdminCalendarEventListItem = AdminCalendarEventRecord & {
     participant_count?: number | null
     lead_methodologist?: { full_name?: string | null } | null
   } | null
+  locations?: { name?: string } | null
   activity_types?: { name?: string } | null
   delivery_formats?: { name?: string } | null
   recurrence_types?: { name?: string } | null
@@ -46,6 +48,7 @@ export type AdminCalendarEventPayload = {
   activity_type_id: number | null
   delivery_format_id: number | null
   recurrence_type_id: number | null
+  location_id: number | null
   title: string
   required_trainer_count: number
   start_datetime: string | null
@@ -64,6 +67,7 @@ export type AdminCalendarEventFormValues = {
   activity_type_id: number | null
   delivery_format_id: number | null
   recurrence_type_id: number | null
+  location_id: number | null
   trainer_ids: number[]
   required_trainer_count: number | null
   schedule_mode: ScheduleMode
