@@ -24,6 +24,10 @@ const DEFAULT_DB_POOL_MAX = 5
 const DEFAULT_DB_IDLE_TIMEOUT_MS = 30000
 const DEFAULT_DB_CONNECTION_TIMEOUT_MS = 10000
 const DEFAULT_DB_STATEMENT_TIMEOUT_MS = 30000
+const DEFAULT_LOGIN_RATE_LIMIT_IP_MAX = 50
+const DEFAULT_LOGIN_RATE_LIMIT_FAILURE_MAX = 5
+const DEFAULT_LOGIN_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000
+const DEFAULT_LOGIN_RATE_LIMIT_MAX_ENTRIES = 10000
 
 function parsePort(value) {
   if (value === undefined || value === '') return DEFAULT_PORT
@@ -36,15 +40,15 @@ function parsePort(value) {
   return port
 }
 
-function parseInteger(value, name, { min = 0, defaultValue } = {}) {
+function parseInteger(value, name, { min = 0, max = Number.MAX_SAFE_INTEGER, defaultValue } = {}) {
   if (value === undefined || value === '') {
     if (defaultValue !== undefined) return defaultValue
     throw new Error(`${name} is required`)
   }
 
   const parsed = Number(value)
-  if (!Number.isInteger(parsed) || parsed < min) {
-    throw new Error(`${name} must be an integer greater than or equal to ${min}`)
+  if (!Number.isInteger(parsed) || parsed < min || parsed > max) {
+    throw new Error(`${name} must be an integer between ${min} and ${max}`)
   }
 
   return parsed
@@ -75,6 +79,28 @@ export function loadRuntimeConfig({ loadEnv = true } = {}) {
       'AUTH_LOGIN_ENABLED',
       false,
     ),
+    authLoginRateLimit: Object.freeze({
+      ipMaxRequests: parseInteger(
+        process.env.AUTH_LOGIN_RATE_LIMIT_IP_MAX,
+        'AUTH_LOGIN_RATE_LIMIT_IP_MAX',
+        { min: 1, max: 10000, defaultValue: DEFAULT_LOGIN_RATE_LIMIT_IP_MAX },
+      ),
+      loginMaxFailures: parseInteger(
+        process.env.AUTH_LOGIN_RATE_LIMIT_FAILURE_MAX,
+        'AUTH_LOGIN_RATE_LIMIT_FAILURE_MAX',
+        { min: 1, max: 1000, defaultValue: DEFAULT_LOGIN_RATE_LIMIT_FAILURE_MAX },
+      ),
+      windowMs: parseInteger(
+        process.env.AUTH_LOGIN_RATE_LIMIT_WINDOW_MS,
+        'AUTH_LOGIN_RATE_LIMIT_WINDOW_MS',
+        { min: 1000, max: 24 * 60 * 60 * 1000, defaultValue: DEFAULT_LOGIN_RATE_LIMIT_WINDOW_MS },
+      ),
+      maxEntries: parseInteger(
+        process.env.AUTH_LOGIN_RATE_LIMIT_MAX_ENTRIES,
+        'AUTH_LOGIN_RATE_LIMIT_MAX_ENTRIES',
+        { min: 10, max: 100000, defaultValue: DEFAULT_LOGIN_RATE_LIMIT_MAX_ENTRIES },
+      ),
+    }),
   })
 
   if (runtimeConfig.nodeEnv === 'production' && runtimeConfig.authLoginEnabled) {

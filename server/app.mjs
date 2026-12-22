@@ -15,10 +15,9 @@ export function createApp(authOptions = {}) {
     }
     next()
   })
-  app.use(express.json({ limit: '100kb' }))
-
   app.use('/api', healthRouter)
   app.use('/api/auth', createAuthRouter(authOptions))
+  app.use(express.json({ limit: '100kb' }))
   app.use('/api', notFoundApi)
   app.use(errorHandler)
 

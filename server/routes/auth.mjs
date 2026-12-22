@@ -1,5 +1,5 @@
-import { Router } from 'express'
-import { CredentialsInputError, logAuthDiagnostic } from '../auth/credentials.mjs'
+import express, { Router } from 'express'
+import { CredentialsInputError, logAuthDiagnostic, normalizeLogin } from '../auth/credentials.mjs'
 import { createSession, revokeSession } from '../auth/sessions.mjs'
 import {
   clearSessionCookie,
@@ -7,6 +7,7 @@ import {
   setSessionCookie,
 } from '../auth/session-cookie.mjs'
 import { requireAuth } from '../middleware/require-auth.mjs'
+import { createLoginRateLimiter } from '../middleware/login-rate-limit.mjs'
 import { loadRuntimeConfig } from '../config.mjs'
 
 const invalidCredentialsResponse = {
@@ -20,10 +21,33 @@ export function createAuthRouter({
   create = createSession,
   revoke = revokeSession,
   requireAuth: authMiddleware = requireAuth,
+  rateLimiter,
   isEnabled = () => loadRuntimeConfig().authLoginEnabled,
   getRuntimeConfig = () => loadRuntimeConfig({ loadEnv: false }),
 } = {}) {
   const router = Router()
+  const loginLimiter = rateLimiter || createLoginRateLimiter(loadRuntimeConfig().authLoginRateLimit)
+
+  router.use((request, _response, next) => {
+    if (request.method !== 'POST' || request.path !== '/login' || !isEnabled()) {
+      next()
+      return
+    }
+    try {
+      request.loginRateLimitReservation = loginLimiter.reserve(request.ip, null)
+      next()
+    } catch (error) {
+      next(error)
+    }
+  })
+  router.use(express.json({ limit: '100kb' }))
+  router.use((error, request, _response, next) => {
+    if (request.loginRateLimitReservation) {
+      loginLimiter.complete(request.loginRateLimitReservation, 'error')
+      request.loginRateLimitReservation = null
+    }
+    next(error)
+  })
 
   router.get('/session', (request, response, next) => {
     response.setHeader('Cache-Control', 'no-store')
@@ -85,6 +109,18 @@ export function createAuthRouter({
       }
 
       const body = request.body
+      const reservation = request.loginRateLimitReservation
+      if (reservation) {
+        loginLimiter.reserveLogin(
+          reservation,
+          typeof body?.login === 'string' ? normalizeLogin(body.login) : null,
+        )
+      }
+      const finishAttempt = (outcome) => {
+        if (!request.loginRateLimitReservation) return
+        loginLimiter.complete(request.loginRateLimitReservation, outcome)
+        request.loginRateLimitReservation = null
+      }
       if (
         !body ||
         typeof body !== 'object' ||
@@ -94,6 +130,7 @@ export function createAuthRouter({
         !body.login.trim() ||
         !body.password
       ) {
+        finishAttempt('release')
         response.status(400).json({
           error: {
             code: 'INVALID_REQUEST',
@@ -105,9 +142,11 @@ export function createAuthRouter({
 
       const session = await create(body.login, body.password)
       if (!session) {
+        finishAttempt('failure')
         response.status(401).json(invalidCredentialsResponse)
         return
       }
+      finishAttempt('success')
 
       try {
         setSessionCookie(response, session.sessionToken, session.expiresAt, getRuntimeConfig())
@@ -129,6 +168,10 @@ export function createAuthRouter({
         throw error
       }
     } catch (error) {
+      if (request.loginRateLimitReservation) {
+        loginLimiter.complete(request.loginRateLimitReservation, 'error')
+        request.loginRateLimitReservation = null
+      }
       if (error instanceof CredentialsInputError) {
         response.status(400).json({
           error: {
@@ -136,6 +179,10 @@ export function createAuthRouter({
             message: 'Login and password are required',
           },
         })
+        return
+      }
+      if (error?.rateLimit === true && error?.statusCode === 429) {
+        next(error)
         return
       }
       logAuthDiagnostic('http-response', 'LOGIN_INTERNAL_ERROR', error)

@@ -15,6 +15,16 @@ export function errorHandler(error, _request, response, _next) {
     ? candidateStatus
     : 500
 
+  if (status === 429 && error?.rateLimit === true) {
+    response.setHeader('Retry-After', String(error.retryAfterSeconds))
+    response.setHeader('Cache-Control', 'no-store')
+    response.status(429).json({
+      status: 'error',
+      message: 'Слишком много попыток входа. Попробуйте позже.',
+    })
+    return
+  }
+
   response.status(status).json({
     error: {
       code: status === 500 ? 'INTERNAL_SERVER_ERROR' : 'REQUEST_ERROR',
