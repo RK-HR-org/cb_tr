@@ -3,6 +3,7 @@ import { isCanonicalUuid } from '../utils/uuid.mjs'
 
 const AUTH_EMAIL_DOMAIN = 'cb-tr.local'
 const LOGIN_PATTERN = /^[a-z0-9_]{3,32}$/
+const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+$/
 const MAX_PASSWORD_BYTES = 72
 
 export function logAuthDiagnostic(stage, code, error, safeDetails = {}) {
@@ -36,12 +37,32 @@ export class CredentialsInputError extends Error {
   }
 }
 
-function normalizeLogin(login) {
+export function normalizeLogin(login) {
   return login.trim().toLowerCase()
 }
 
-function toAuthEmail(login) {
+export function toAuthEmail(login) {
   return `${normalizeLogin(login)}@${AUTH_EMAIL_DOMAIN}`
+}
+
+export function prepareCredentials(login, password) {
+  if (typeof login !== 'string' || typeof password !== 'string') {
+    throw new CredentialsInputError()
+  }
+
+  const normalizedLogin = normalizeLogin(login)
+  if (
+    !LOGIN_PATTERN.test(normalizedLogin) ||
+    Buffer.byteLength(password, 'utf8') < 8 ||
+    Buffer.byteLength(password, 'utf8') > MAX_PASSWORD_BYTES
+  ) {
+    return null
+  }
+
+  return {
+    email: toAuthEmail(normalizedLogin),
+    password,
+  }
 }
 
 function parseTrainerId(value) {
@@ -62,14 +83,14 @@ function parseTrainerId(value) {
   return Number(trainerId)
 }
 
-function normalizeResult(row) {
+export function normalizeAuthProfile(row) {
   if (!row || typeof row !== 'object' || Array.isArray(row)) {
     invalidResult('INVALID_RESULT_STRUCTURE')
   }
   if (!isCanonicalUuid(row.user_id)) {
     invalidResult('INVALID_USER_ID')
   }
-  if (typeof row.email !== 'string' || !row.email) {
+  if (typeof row.email !== 'string' || !EMAIL_PATTERN.test(row.email)) {
     invalidResult('INVALID_EMAIL')
   }
   if (row.app_role !== 'admin' && row.app_role !== 'trainer') {
@@ -119,17 +140,14 @@ function describeResultShape(result) {
 }
 
 export async function verifyCredentials(login, password, { pool } = {}) {
-  if (typeof login !== 'string' || typeof password !== 'string') {
+  let prepared
+  try {
+    prepared = prepareCredentials(login, password)
+  } catch (error) {
     logAuthDiagnostic('input-normalization', 'INVALID_INPUT_TYPES')
-    throw new CredentialsInputError()
+    throw error
   }
-
-  const normalizedLogin = normalizeLogin(login)
-  if (
-    !LOGIN_PATTERN.test(normalizedLogin) ||
-    Buffer.byteLength(password, 'utf8') < 8 ||
-    Buffer.byteLength(password, 'utf8') > MAX_PASSWORD_BYTES
-  ) {
+  if (!prepared) {
     logAuthDiagnostic('input-normalization', 'INVALID_INPUT_VALUES')
     return null
   }
@@ -139,7 +157,7 @@ export async function verifyCredentials(login, password, { pool } = {}) {
     result = await (pool || getAuthPool()).query(
       `SELECT user_id, email, app_role, trainer_id
        FROM auth.verify_credentials($1::text, $2::text)`,
-      [toAuthEmail(normalizedLogin), password],
+      [prepared.email, prepared.password],
     )
   } catch (error) {
     logAuthDiagnostic('sql-execution', 'VERIFY_CREDENTIALS_FAILED', error)
@@ -152,7 +170,7 @@ export async function verifyCredentials(login, password, { pool } = {}) {
     }
     if (result.rows.length === 0) return null
     if (result.rows.length !== 1) invalidResult('INVALID_RESULT_ROW_COUNT')
-    return normalizeResult(result.rows[0])
+    return normalizeAuthProfile(result.rows[0])
   } catch (error) {
     logAuthDiagnostic(
       'result-validation',

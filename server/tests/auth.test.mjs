@@ -283,9 +283,9 @@ describe('Credentials verification service', () => {
       ['non-object row', { rows: [null] }, 'INVALID_RESULT_STRUCTURE'],
       ['invalid user id', { rows: [{ email: 'x', app_role: 'admin', trainer_id: null }] }, 'INVALID_USER_ID'],
       ['invalid email', { rows: [{ user_id: ADMIN_UUID, email: null, app_role: 'admin', trainer_id: null }] }, 'INVALID_EMAIL'],
-      ['invalid role', { rows: [{ user_id: ADMIN_UUID, email: 'x', app_role: null, trainer_id: null }] }, 'INVALID_APP_ROLE'],
-      ['admin trainer id must be null', { rows: [{ user_id: ADMIN_UUID, email: 'x', app_role: 'admin', trainer_id: '10' }] }, 'INVALID_ADMIN_TRAINER_ID'],
-      ['invalid trainer id', { rows: [{ user_id: TRAINER_UUID, email: 'x', app_role: 'trainer', trainer_id: null }] }, 'INVALID_TRAINER_ID'],
+      ['invalid role', { rows: [{ user_id: ADMIN_UUID, email: 'x@cb-tr.local', app_role: null, trainer_id: null }] }, 'INVALID_APP_ROLE'],
+      ['admin trainer id must be null', { rows: [{ user_id: ADMIN_UUID, email: 'x@cb-tr.local', app_role: 'admin', trainer_id: '10' }] }, 'INVALID_ADMIN_TRAINER_ID'],
+      ['invalid trainer id', { rows: [{ user_id: TRAINER_UUID, email: 'x@cb-tr.local', app_role: 'trainer', trainer_id: null }] }, 'INVALID_TRAINER_ID'],
     ]
 
     for (const [name, result, expectedCode] of cases) {
