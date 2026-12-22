@@ -9,6 +9,12 @@ export function createApp(authOptions = {}) {
 
   app.disable('x-powered-by')
   app.use(helmet())
+  app.use((request, response, next) => {
+    if (request.path.startsWith('/api/auth')) {
+      response.setHeader('Cache-Control', 'no-store')
+    }
+    next()
+  })
   app.use(express.json({ limit: '100kb' }))
 
   app.use('/api', healthRouter)

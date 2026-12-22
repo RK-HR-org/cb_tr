@@ -356,19 +356,42 @@ describe('Auth login route', () => {
   let server
   let url
 
+  const SESSION_TOKEN = '0123456789abcdef'.repeat(4)
+  const EXPIRES_AT = new Date(Date.now() + 60 * 60 * 1000)
+
+  function adminSession() {
+    return {
+      sessionToken: SESSION_TOKEN,
+      userId: ADMIN_UUID,
+      email: 'admin@cb-tr.local',
+      role: 'admin',
+      trainerId: null,
+      expiresAt: EXPIRES_AT,
+    }
+  }
+
+  function trainerSession() {
+    return {
+      sessionToken: SESSION_TOKEN,
+      userId: TRAINER_UUID,
+      email: 'trainer@cb-tr.local',
+      role: 'trainer',
+      trainerId: 10,
+      expiresAt: EXPIRES_AT,
+    }
+  }
+
+  const localRuntime = () => ({ nodeEnv: 'development', host: '127.0.0.1' })
+
   after(async () => {
     if (server) await stopTestServer(server)
   })
 
-  it('returns 200 without exposing a profile or session', async () => {
+  it('logs in an administrator, sets a secure HttpOnly contract and omits the token from JSON', async () => {
     ({ server, url } = await startTestServer({
       isEnabled: () => true,
-      verify: async () => ({
-        userId: ADMIN_UUID,
-        email: 'admin@cb-tr.local',
-        role: 'admin',
-        trainerId: null,
-      }),
+      create: async () => adminSession(),
+      getRuntimeConfig: localRuntime,
     }))
     const response = await fetch(`${url}/api/auth/login`, {
       method: 'POST',
@@ -376,17 +399,78 @@ describe('Auth login route', () => {
       body: JSON.stringify({ login: 'admin', password: 'password1' }),
     })
     const body = await response.json()
+    const cookie = response.headers.get('set-cookie')
 
     assert.equal(response.status, 200)
-    assert.deepEqual(body, { status: 'credentials_verified' })
+    assert.deepEqual(body, {
+      status: 'authenticated',
+      user: {
+        id: ADMIN_UUID,
+        email: 'admin@cb-tr.local',
+        role: 'admin',
+        trainerId: null,
+      },
+    })
+    assert.doesNotMatch(JSON.stringify(body), /sessionToken|0123456789abcdef/i)
+    assert.match(cookie, /^planner_session=0123456789abcdef/)
+    assert.match(cookie, /HttpOnly/)
+    assert.match(cookie, /SameSite=Strict/)
+    assert.match(cookie, /Path=\//)
+    assert.doesNotMatch(cookie, /Domain=/i)
+    assert.doesNotMatch(cookie, /Secure/)
+    const cookieExpiry = new Date(cookie.match(/Expires=([^;]+)/)[1])
+    assert.equal(cookieExpiry.getTime(), Math.floor(EXPIRES_AT.getTime() / 1000) * 1000)
+    const maxAge = Number(cookie.match(/Max-Age=(\d+)/)[1])
+    assert.ok(maxAge > 0)
+    assert.ok(maxAge <= Math.ceil((EXPIRES_AT.getTime() - Date.now()) / 1000))
+    assert.match(response.headers.get('cache-control'), /no-store/)
     await stopTestServer(server)
     server = null
   })
 
-  it('returns one generic 401 for invalid credentials', async () => {
+  it('logs in a trainer and returns trainer_id in the safe profile', async () => {
     ({ server, url } = await startTestServer({
       isEnabled: () => true,
-      verify: async () => null,
+      create: async () => trainerSession(),
+      getRuntimeConfig: localRuntime,
+    }))
+    const response = await fetch(`${url}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ login: 'trainer', password: 'password1' }),
+    })
+    const body = await response.json()
+
+    assert.equal(response.status, 200)
+    assert.equal(body.user.role, 'trainer')
+    assert.equal(body.user.trainerId, 10)
+    assert.match(response.headers.get('set-cookie'), /HttpOnly/)
+    await stopTestServer(server)
+    server = null
+  })
+
+  it('marks the session cookie Secure in production', async () => {
+    ({ server, url } = await startTestServer({
+      isEnabled: () => true,
+      create: async () => adminSession(),
+      getRuntimeConfig: () => ({ nodeEnv: 'production', host: '127.0.0.1' }),
+    }))
+    const response = await fetch(`${url}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ login: 'admin', password: 'password1' }),
+    })
+
+    assert.equal(response.status, 200)
+    assert.match(response.headers.get('set-cookie'), /Secure/)
+    await stopTestServer(server)
+    server = null
+  })
+
+  it('returns one generic 401 for invalid credentials without a cookie', async () => {
+    ({ server, url } = await startTestServer({
+      isEnabled: () => true,
+      create: async () => null,
     }))
     const response = await fetch(`${url}/api/auth/login`, {
       method: 'POST',
@@ -400,6 +484,8 @@ describe('Auth login route', () => {
       code: 'INVALID_CREDENTIALS',
       message: 'Invalid login or password',
     })
+    assert.equal(response.headers.get('set-cookie'), null)
+    assert.match(response.headers.get('cache-control'), /no-store/)
     await stopTestServer(server)
     server = null
   })
@@ -407,7 +493,7 @@ describe('Auth login route', () => {
   it('returns 400 for malformed requests', async () => {
     ({ server, url } = await startTestServer({
       isEnabled: () => true,
-      verify: async () => ({ role: 'admin' }),
+      create: async () => adminSession(),
     }))
     const response = await fetch(`${url}/api/auth/login`, {
       method: 'POST',
@@ -416,6 +502,8 @@ describe('Auth login route', () => {
     })
 
     assert.equal(response.status, 400)
+    assert.equal(response.headers.get('set-cookie'), null)
+    assert.match(response.headers.get('cache-control'), /no-store/)
     await stopTestServer(server)
     server = null
   })
@@ -423,7 +511,7 @@ describe('Auth login route', () => {
   it('returns 400 for invalid JSON without exposing parser details', async () => {
     ({ server, url } = await startTestServer({
       isEnabled: () => true,
-      verify: async () => ({ role: 'admin' }),
+      create: async () => adminSession(),
     }))
     const response = await fetch(`${url}/api/auth/login`, {
       method: 'POST',
@@ -434,6 +522,8 @@ describe('Auth login route', () => {
 
     assert.equal(response.status, 400)
     assert.equal(body.error.message, 'Request error')
+    assert.equal(response.headers.get('set-cookie'), null)
+    assert.match(response.headers.get('cache-control'), /no-store/)
     await stopTestServer(server)
     server = null
   })
@@ -442,7 +532,7 @@ describe('Auth login route', () => {
     let called = false
     const started = await startTestServer({
       isEnabled: () => false,
-      verify: async () => {
+      create: async () => {
         called = true
         return null
       },
@@ -457,14 +547,16 @@ describe('Auth login route', () => {
 
     assert.equal(response.status, 404)
     assert.equal(called, false)
+    assert.equal(response.headers.get('set-cookie'), null)
+    assert.match(response.headers.get('cache-control'), /no-store/)
     await stopTestServer(server)
     server = null
   })
 
-  it('returns a safe 500 for an internal verifier error', async () => {
+  it('returns a safe 500 for an internal session error', async () => {
     ({ server, url } = await startTestServer({
       isEnabled: () => true,
-      verify: async () => {
+      create: async () => {
         throw new Error('sensitive database details')
       },
     }))
@@ -478,6 +570,30 @@ describe('Auth login route', () => {
     assert.equal(response.status, 500)
     assert.equal(body.error.message, 'Internal server error')
     assert.doesNotMatch(JSON.stringify(body), /sensitive database details|stack|password/i)
+    assert.equal(response.headers.get('set-cookie'), null)
+    await stopTestServer(server)
+    server = null
+  })
+
+  it('revokes the created session if the success response cannot be formed', async () => {
+    let revokedToken
+    ({ server, url } = await startTestServer({
+      isEnabled: () => true,
+      create: async () => ({ ...adminSession(), expiresAt: 'invalid' }),
+      revoke: async (token) => {
+        revokedToken = token
+        return true
+      },
+      getRuntimeConfig: localRuntime,
+    }))
+    const response = await fetch(`${url}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ login: 'admin', password: 'password1' }),
+    })
+
+    assert.equal(response.status, 500)
+    assert.equal(revokedToken, SESSION_TOKEN)
     await stopTestServer(server)
     server = null
   })

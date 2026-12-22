@@ -1,5 +1,7 @@
 import { Router } from 'express'
-import { CredentialsInputError, logAuthDiagnostic, verifyCredentials } from '../auth/credentials.mjs'
+import { CredentialsInputError, logAuthDiagnostic } from '../auth/credentials.mjs'
+import { createSession, revokeSession } from '../auth/sessions.mjs'
+import { setSessionCookie } from '../auth/session-cookie.mjs'
 import { loadRuntimeConfig } from '../config.mjs'
 
 const invalidCredentialsResponse = {
@@ -10,8 +12,10 @@ const invalidCredentialsResponse = {
 }
 
 export function createAuthRouter({
-  verify = verifyCredentials,
+  create = createSession,
+  revoke = revokeSession,
   isEnabled = () => loadRuntimeConfig().authLoginEnabled,
+  getRuntimeConfig = () => loadRuntimeConfig({ loadEnv: false }),
 } = {}) {
   const router = Router()
 
@@ -46,13 +50,31 @@ export function createAuthRouter({
         return
       }
 
-      const profile = await verify(body.login, body.password)
-      if (!profile) {
+      const session = await create(body.login, body.password)
+      if (!session) {
         response.status(401).json(invalidCredentialsResponse)
         return
       }
 
-      response.status(200).json({ status: 'credentials_verified' })
+      try {
+        setSessionCookie(response, session.sessionToken, session.expiresAt, getRuntimeConfig())
+        response.status(200).json({
+          status: 'authenticated',
+          user: {
+            id: session.userId,
+            email: session.email,
+            role: session.role,
+            trainerId: session.trainerId,
+          },
+        })
+      } catch (error) {
+        try {
+          await revoke(session.sessionToken)
+        } catch (cleanupError) {
+          logAuthDiagnostic('session-cleanup', 'LOGIN_SESSION_CLEANUP_FAILED', cleanupError)
+        }
+        throw error
+      }
     } catch (error) {
       if (error instanceof CredentialsInputError) {
         response.status(400).json({
