@@ -2,6 +2,7 @@ import { Router } from 'express'
 import { CredentialsInputError, logAuthDiagnostic } from '../auth/credentials.mjs'
 import { createSession, revokeSession } from '../auth/sessions.mjs'
 import { setSessionCookie } from '../auth/session-cookie.mjs'
+import { requireAuth } from '../middleware/require-auth.mjs'
 import { loadRuntimeConfig } from '../config.mjs'
 
 const invalidCredentialsResponse = {
@@ -14,10 +15,35 @@ const invalidCredentialsResponse = {
 export function createAuthRouter({
   create = createSession,
   revoke = revokeSession,
+  requireAuth: authMiddleware = requireAuth,
   isEnabled = () => loadRuntimeConfig().authLoginEnabled,
   getRuntimeConfig = () => loadRuntimeConfig({ loadEnv: false }),
 } = {}) {
   const router = Router()
+
+  router.get('/session', (request, response, next) => {
+    response.setHeader('Cache-Control', 'no-store')
+    if (!isEnabled()) {
+      response.status(404).json({
+        error: {
+          code: 'AUTH_SESSION_DISABLED',
+          message: 'Not found',
+        },
+      })
+      return
+    }
+    return authMiddleware(request, response, next)
+  }, (request, response) => {
+    response.status(200).json({
+      status: 'authenticated',
+      user: {
+        id: request.auth.userId,
+        email: request.auth.email,
+        role: request.auth.role,
+        trainerId: request.auth.trainerId,
+      },
+    })
+  })
 
   router.post('/login', async (request, response, next) => {
     try {

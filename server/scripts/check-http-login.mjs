@@ -254,11 +254,81 @@ async function run() {
   await check('15. Cookie token validates through validateSession()', async () => {
     if (!validatedSession) fail('SESSION_VALIDATION_FAILED')
   })
+
+  const sessionUrl = `${baseUrl}/api/auth/session`
+  const sessionCookieHeader = createdToken ? `planner_session=${createdToken}` : undefined
+  let sessionBody
+  await check('17. GET /api/auth/session without cookie returns HTTP 401', async () => {
+    const response = await fetch(sessionUrl)
+    if (response.status !== 401) fail('SESSION_MISSING_COOKIE_STATUS')
+  })
+  await check('18. GET /api/auth/session rejects an invalid cookie', async () => {
+    const response = await fetch(sessionUrl, {
+      headers: { cookie: `planner_session=${'A'.repeat(64)}` },
+    })
+    if (response.status !== 401) fail('SESSION_INVALID_COOKIE_STATUS')
+  })
+  await check('19. GET /api/auth/session rejects an unknown token', async () => {
+    const response = await fetch(sessionUrl, {
+      headers: { cookie: `planner_session=${'c'.repeat(64)}` },
+    })
+    if (response.status !== 401) fail('SESSION_UNKNOWN_TOKEN_STATUS')
+  })
+  await check('20. GET /api/auth/session accepts the login cookie', async () => {
+    const response = await fetch(sessionUrl, {
+      headers: { cookie: sessionCookieHeader || '' },
+    })
+    if (response.status !== 200) fail('SESSION_STATUS')
+    sessionBody = await response.json()
+  })
+  await check('21. Session profile has the same JSON contract as login', async () => {
+    if (!sessionBody || JSON.stringify(sessionBody) !== JSON.stringify(successBody)) {
+      fail('SESSION_PROFILE_MISMATCH')
+    }
+  })
+  await check('22. Repeated session request returns the same profile', async () => {
+    const response = await fetch(sessionUrl, {
+      headers: { cookie: sessionCookieHeader || '' },
+    })
+    if (response.status !== 200) fail('SESSION_REPEAT_STATUS')
+    const repeatedBody = await response.json()
+    if (JSON.stringify(repeatedBody) !== JSON.stringify(sessionBody)) fail('SESSION_REPEAT_PROFILE_MISMATCH')
+  })
+  await check('23. Session response has no token or internal session identifiers', async () => {
+    const bodyText = JSON.stringify(sessionBody || {}).toLowerCase()
+    if (
+      bodyText.includes('token') ||
+      bodyText.includes('sessionid') ||
+      bodyText.includes('password') ||
+      bodyText.includes('hash') ||
+      (createdToken && bodyText.includes(createdToken))
+    ) {
+      fail('SESSION_INTERNAL_DATA_EXPOSED')
+    }
+  })
+  await check('24. Session response has no Set-Cookie', async () => {
+    const response = await fetch(sessionUrl, {
+      headers: { cookie: sessionCookieHeader || '' },
+    })
+    if (response.headers.get('set-cookie') !== null) fail('SESSION_UNEXPECTED_SET_COOKIE')
+  })
+  await check('25. Session response has Cache-Control: no-store', async () => {
+    const response = await fetch(sessionUrl, {
+      headers: { cookie: sessionCookieHeader || '' },
+    })
+    if (!/no-store/i.test(response.headers.get('cache-control') || '')) fail('SESSION_CACHE_CONTROL_INVALID')
+  })
   await check('16. Revoked cookie token no longer validates', async () => {
     if (!createdToken || await revokeSession(createdToken, { pool: authPool }) !== true) {
       fail('SESSION_REVOKE_FAILED')
     }
     if (await validateSession(createdToken, { pool: authPool }) !== null) fail('REVOKED_SESSION_VALID')
+  })
+  await check('26. GET /api/auth/session returns HTTP 401 after revocation', async () => {
+    const response = await fetch(sessionUrl, {
+      headers: { cookie: sessionCookieHeader || '' },
+    })
+    if (response.status !== 401) fail('SESSION_REVOKED_HTTP_STATUS')
   })
 }
 

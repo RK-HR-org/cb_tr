@@ -8,6 +8,7 @@ import {
   logAuthDiagnostic,
   verifyCredentials,
 } from '../auth/credentials.mjs'
+import { createRequireAuth } from '../middleware/require-auth.mjs'
 
 const ADMIN_UUID = '123e4567-e89b-12d3-a456-426614174000'
 const TRAINER_UUID = '123e4567-e89b-12d3-a456-426614174001'
@@ -388,7 +389,7 @@ describe('Auth login route', () => {
   })
 
   it('logs in an administrator, sets a secure HttpOnly contract and omits the token from JSON', async () => {
-    ({ server, url } = await startTestServer({
+    ;({ server, url } = await startTestServer({
       isEnabled: () => true,
       create: async () => adminSession(),
       getRuntimeConfig: localRuntime,
@@ -429,7 +430,7 @@ describe('Auth login route', () => {
   })
 
   it('logs in a trainer and returns trainer_id in the safe profile', async () => {
-    ({ server, url } = await startTestServer({
+    ;({ server, url } = await startTestServer({
       isEnabled: () => true,
       create: async () => trainerSession(),
       getRuntimeConfig: localRuntime,
@@ -450,7 +451,7 @@ describe('Auth login route', () => {
   })
 
   it('marks the session cookie Secure in production', async () => {
-    ({ server, url } = await startTestServer({
+    ;({ server, url } = await startTestServer({
       isEnabled: () => true,
       create: async () => adminSession(),
       getRuntimeConfig: () => ({ nodeEnv: 'production', host: '127.0.0.1' }),
@@ -468,7 +469,7 @@ describe('Auth login route', () => {
   })
 
   it('returns one generic 401 for invalid credentials without a cookie', async () => {
-    ({ server, url } = await startTestServer({
+    ;({ server, url } = await startTestServer({
       isEnabled: () => true,
       create: async () => null,
     }))
@@ -594,6 +595,149 @@ describe('Auth login route', () => {
 
     assert.equal(response.status, 500)
     assert.equal(revokedToken, SESSION_TOKEN)
+    await stopTestServer(server)
+    server = null
+  })
+
+  it('returns the verified administrator profile from GET /api/auth/session without a new cookie', async () => {
+    let validationCalls = 0
+    const validatedSession = {
+      sessionId: '123e4567-e89b-12d3-a456-426614174010',
+      userId: ADMIN_UUID,
+      email: 'admin@cb-tr.local',
+      role: 'admin',
+      trainerId: null,
+      expiresAt: EXPIRES_AT,
+    }
+    ;({ server, url } = await startTestServer({
+      isEnabled: () => true,
+      requireAuth: createRequireAuth({
+        validate: async () => {
+          validationCalls += 1
+          return validatedSession
+        },
+      }),
+    }))
+    const response = await fetch(`${url}/api/auth/session`, {
+      headers: { cookie: `planner_session=${SESSION_TOKEN}` },
+    })
+    const body = await response.json()
+
+    assert.equal(response.status, 200)
+    assert.deepEqual(body, {
+      status: 'authenticated',
+      user: {
+        id: ADMIN_UUID,
+        email: 'admin@cb-tr.local',
+        role: 'admin',
+        trainerId: null,
+      },
+    })
+    assert.equal(validationCalls, 1)
+    assert.equal(response.headers.get('set-cookie'), null)
+    assert.match(response.headers.get('cache-control'), /no-store/)
+    assert.doesNotMatch(JSON.stringify(body), /sessionId|sessionToken|0123456789abcdef/i)
+    await stopTestServer(server)
+    server = null
+  })
+
+  it('returns the verified trainer profile in the same format as login', async () => {
+    const validatedSession = {
+      sessionId: '123e4567-e89b-12d3-a456-426614174011',
+      userId: TRAINER_UUID,
+      email: 'trainer@cb-tr.local',
+      role: 'trainer',
+      trainerId: 10,
+      expiresAt: EXPIRES_AT,
+    }
+    ;({ server, url } = await startTestServer({
+      isEnabled: () => true,
+      requireAuth: createRequireAuth({ validate: async () => validatedSession }),
+    }))
+    const response = await fetch(`${url}/api/auth/session`, {
+      headers: { cookie: `planner_session=${SESSION_TOKEN}` },
+    })
+    const body = await response.json()
+
+    assert.equal(response.status, 200)
+    assert.deepEqual(body.user, {
+      id: TRAINER_UUID,
+      email: 'trainer@cb-tr.local',
+      role: 'trainer',
+      trainerId: 10,
+    })
+    assert.equal(response.headers.get('set-cookie'), null)
+    await stopTestServer(server)
+    server = null
+  })
+
+  it('returns HTTP 401 for absent, malformed, expired and revoked sessions', async () => {
+    const validate = async () => null
+    ;({ server, url } = await startTestServer({
+      isEnabled: () => true,
+      requireAuth: createRequireAuth({ validate }),
+    }))
+    const requests = [
+      {},
+      { cookie: `planner_session=${'A'.repeat(64)}` },
+      { cookie: `planner_session=${SESSION_TOKEN}` },
+      { cookie: `planner_session=${SESSION_TOKEN}` },
+    ]
+
+    for (const headers of requests) {
+      const response = await fetch(`${url}/api/auth/session`, { headers })
+      assert.equal(response.status, 401)
+      assert.equal(response.headers.get('set-cookie'), null)
+      assert.match(response.headers.get('cache-control'), /no-store/)
+    }
+    await stopTestServer(server)
+    server = null
+  })
+
+  it('returns a safe HTTP 500 for a PostgreSQL validation error', async () => {
+    ;({ server, url } = await startTestServer({
+      isEnabled: () => true,
+      requireAuth: createRequireAuth({
+        validate: async () => {
+          const error = new Error('sensitive PostgreSQL details')
+          error.code = '08006'
+          throw error
+        },
+      }),
+    }))
+    const response = await fetch(`${url}/api/auth/session`, {
+      headers: { cookie: `planner_session=${SESSION_TOKEN}` },
+    })
+    const body = await response.json()
+
+    assert.equal(response.status, 500)
+    assert.equal(body.error.message, 'Internal server error')
+    assert.doesNotMatch(JSON.stringify(body), /sensitive PostgreSQL details|08006|stack/i)
+    assert.equal(response.headers.get('set-cookie'), null)
+    assert.match(response.headers.get('cache-control'), /no-store/)
+    await stopTestServer(server)
+    server = null
+  })
+
+  it('does not expose the session route when authorization is disabled', async () => {
+    let validationCalls = 0
+    ;({ server, url } = await startTestServer({
+      isEnabled: () => false,
+      requireAuth: createRequireAuth({
+        validate: async () => {
+          validationCalls += 1
+          return adminSession()
+        },
+      }),
+    }))
+    const response = await fetch(`${url}/api/auth/session`, {
+      headers: { cookie: `planner_session=${SESSION_TOKEN}` },
+    })
+
+    assert.equal(response.status, 404)
+    assert.equal(validationCalls, 0)
+    assert.equal(response.headers.get('set-cookie'), null)
+    assert.match(response.headers.get('cache-control'), /no-store/)
     await stopTestServer(server)
     server = null
   })
