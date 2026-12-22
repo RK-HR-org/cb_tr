@@ -168,6 +168,10 @@ describe('PostgreSQL privilege diagnostics', () => {
       'utf8',
     )
     assert.match(source, /p\.oid IS DISTINCT FROM[\s\S]*to_regprocedure\('auth\.verify_credentials\(text,text\)'\)/)
+    assert.match(source, /to_regprocedure\('auth\.create_app_session\(text,text\)'\)/)
+    assert.match(source, /to_regprocedure\('auth\.validate_app_session\(text\)'\)/)
+    assert.match(source, /to_regprocedure\('auth\.revoke_app_session\(text\)'\)/)
+    assert.match(source, /AUTH_FUNCTION_SIGNATURES\.revokeAllSessions/)
     assert.match(source, /pg_get_function_identity_arguments\(p\.oid\) AS arguments/)
     assert.doesNotMatch(source, /pg_get_function_identity_arguments\(p\.oid\)\s*===\s*['"]text, text['"] /)
 
@@ -179,18 +183,25 @@ describe('PostgreSQL privilege diagnostics', () => {
   })
 
   it('accepts the expected planner_api privilege profile', () => {
+    const noTablePrivileges = {
+      exists: true,
+      privileges: {
+        select: false, insert: false, update: false, delete: false,
+        truncate: false, references: false, trigger: false,
+      },
+      columnPrivileges: false,
+    }
+    const forbiddenAuthFunctions = Object.fromEntries([
+      'verify', 'createSession', 'validateSession', 'revokeSession', 'revokeAllSessions',
+    ].map((name) => [name, { exists: true, canExecute: false }]))
     assert.doesNotThrow(() => validatePlannerApiDiagnostics({
       currentUserMatchesSession: true,
       ssl: true,
       superuser: false,
       bypassRls: false,
-      authUsersSelect: false,
-      authUsersInsert: false,
-      authUsersUpdate: false,
-      authUsersDelete: false,
-      authUsersTruncate: false,
-      authUsersColumnPrivileges: false,
-      canExecuteVerify: false,
+      authUsers: noTablePrivileges,
+      authAppSessions: noTablePrivileges,
+      authFunctions: forbiddenAuthFunctions,
       isAdminFunctionExists: true,
       isAdminFunctionSignature: 'public.is_admin()',
       canExecuteIsAdmin: true,
@@ -201,18 +212,24 @@ describe('PostgreSQL privilege diagnostics', () => {
   })
 
   it('rejects every forbidden planner_api privilege condition', () => {
+    const noTablePrivileges = {
+      exists: true,
+      privileges: {
+        select: false, insert: false, update: false, delete: false,
+        truncate: false, references: false, trigger: false,
+      },
+      columnPrivileges: false,
+    }
     const base = {
       currentUserMatchesSession: true,
       ssl: true,
       superuser: false,
       bypassRls: false,
-      authUsersSelect: false,
-      authUsersInsert: false,
-      authUsersUpdate: false,
-      authUsersDelete: false,
-      authUsersTruncate: false,
-      authUsersColumnPrivileges: false,
-      canExecuteVerify: false,
+      authUsers: noTablePrivileges,
+      authAppSessions: noTablePrivileges,
+      authFunctions: Object.fromEntries([
+        'verify', 'createSession', 'validateSession', 'revokeSession', 'revokeAllSessions',
+      ].map((name) => [name, { exists: true, canExecute: false }])),
       isAdminFunctionExists: true,
       isAdminFunctionSignature: 'public.is_admin()',
       canExecuteIsAdmin: true,
@@ -225,13 +242,6 @@ describe('PostgreSQL privilege diagnostics', () => {
       ['ssl', 'API_SSL_REQUIRED'],
       ['superuser', 'API_SUPERUSER_FORBIDDEN'],
       ['bypassRls', 'API_BYPASSRLS_FORBIDDEN'],
-      ['authUsersSelect', 'API_AUTH_USERS_SELECT_FORBIDDEN'],
-      ['authUsersInsert', 'API_AUTH_USERS_INSERT_FORBIDDEN'],
-      ['authUsersUpdate', 'API_AUTH_USERS_UPDATE_FORBIDDEN'],
-      ['authUsersDelete', 'API_AUTH_USERS_DELETE_FORBIDDEN'],
-      ['authUsersTruncate', 'API_AUTH_USERS_TRUNCATE_FORBIDDEN'],
-      ['authUsersColumnPrivileges', 'API_AUTH_USERS_COLUMN_PRIVILEGES_FORBIDDEN'],
-      ['canExecuteVerify', 'API_VERIFY_EXECUTE_FORBIDDEN'],
       ['isAdminFunctionExists', 'API_IS_ADMIN_FUNCTION_MISSING'],
       ['canExecuteIsAdmin', 'API_IS_ADMIN_EXECUTE_REQUIRED'],
       ['publicCreate', 'API_PUBLIC_CREATE_FORBIDDEN'],
@@ -247,22 +257,62 @@ describe('PostgreSQL privilege diagnostics', () => {
         { code },
       )
     }
+    assert.throws(
+      () => validatePlannerApiDiagnostics({
+        ...base,
+        authAppSessions: { ...noTablePrivileges, exists: false },
+      }),
+      { code: 'API_AUTH_APP_SESSIONS_TABLE_MISSING' },
+    )
+    assert.throws(
+      () => validatePlannerApiDiagnostics({
+        ...base,
+        authUsers: { ...noTablePrivileges, privileges: { ...noTablePrivileges.privileges, references: true } },
+      }),
+      { code: 'API_AUTH_USERS_REFERENCES_FORBIDDEN' },
+    )
+    assert.throws(
+      () => validatePlannerApiDiagnostics({
+        ...base,
+        authFunctions: { ...base.authFunctions, revokeSession: { exists: true, canExecute: true } },
+      }),
+      { code: 'API_REVOKE_SESSION_EXECUTE_FORBIDDEN' },
+    )
+    assert.throws(
+      () => validatePlannerApiDiagnostics({
+        ...base,
+        authFunctions: { ...base.authFunctions, createSession: { exists: false, canExecute: false } },
+      }),
+      { code: 'API_CREATE_SESSION_FUNCTION_MISSING' },
+    )
   })
 
-  it('accepts and rejects the expected planner_auth privilege profile', () => {
+  it('accepts the complete planner_auth profile with four allowed functions', () => {
+    const noTablePrivileges = {
+      exists: true,
+      privileges: {
+        select: false, insert: false, update: false, delete: false,
+        truncate: false, references: false, trigger: false,
+      },
+      columnPrivileges: false,
+    }
     const base = {
       currentUserMatchesSession: true,
       ssl: true,
       superuser: false,
       bypassRls: false,
-      authUsersSelect: false,
-      authUsersInsert: false,
-      authUsersUpdate: false,
-      authUsersDelete: false,
-      authUsersTruncate: false,
-      authUsersColumnPrivileges: false,
+      authUsers: noTablePrivileges,
+      authAppSessions: noTablePrivileges,
       applicationTablePrivileges: false,
-      canExecuteVerify: true,
+      authFunctions: {
+        verify: { exists: true, canExecute: true },
+        createSession: { exists: true, canExecute: true },
+        validateSession: { exists: true, canExecute: true },
+        revokeSession: { exists: true, canExecute: true },
+        revokeAllSessions: { exists: true, canExecute: false },
+        uid: { exists: true, canExecute: false },
+        jwt: { exists: true, canExecute: false },
+      },
       unexpectedApplicationFunctionExecute: false,
       unexpectedApplicationFunctions: [],
       publicCreate: false,
@@ -271,19 +321,38 @@ describe('PostgreSQL privilege diagnostics', () => {
     }
     assert.doesNotThrow(() => validatePlannerAuthDiagnostics(base))
 
+    for (const [name, code] of [
+      ['verify', 'AUTH_VERIFY_EXECUTE_REQUIRED'],
+      ['createSession', 'AUTH_CREATE_SESSION_EXECUTE_REQUIRED'],
+      ['validateSession', 'AUTH_VALIDATE_SESSION_EXECUTE_REQUIRED'],
+      ['revokeSession', 'AUTH_REVOKE_SESSION_EXECUTE_REQUIRED'],
+    ]) {
+      assert.throws(
+        () => validatePlannerAuthDiagnostics({
+          ...base,
+          authFunctions: {
+            ...base.authFunctions,
+            [name]: { exists: true, canExecute: false },
+          },
+        }),
+        { code },
+      )
+    }
+
+    assert.throws(
+      () => validatePlannerAuthDiagnostics({
+        ...base,
+        authFunctions: { ...base.authFunctions, revokeAllSessions: { exists: true, canExecute: true } },
+      }),
+      { code: 'AUTH_REVOKE_ALL_SESSIONS_EXECUTE_FORBIDDEN' },
+    )
+
     const cases = [
       ['currentUserMatchesSession', 'AUTH_IDENTITY_MISMATCH'],
       ['ssl', 'AUTH_SSL_REQUIRED'],
       ['superuser', 'AUTH_SUPERUSER_FORBIDDEN'],
       ['bypassRls', 'AUTH_BYPASSRLS_FORBIDDEN'],
-      ['authUsersSelect', 'AUTH_USERS_SELECT_FORBIDDEN'],
-      ['authUsersInsert', 'AUTH_USERS_INSERT_FORBIDDEN'],
-      ['authUsersUpdate', 'AUTH_USERS_UPDATE_FORBIDDEN'],
-      ['authUsersDelete', 'AUTH_USERS_DELETE_FORBIDDEN'],
-      ['authUsersTruncate', 'AUTH_USERS_TRUNCATE_FORBIDDEN'],
-      ['authUsersColumnPrivileges', 'AUTH_USERS_COLUMN_PRIVILEGES_FORBIDDEN'],
       ['applicationTablePrivileges', 'AUTH_APPLICATION_TABLE_PRIVILEGES_FORBIDDEN'],
-      ['canExecuteVerify', 'AUTH_VERIFY_EXECUTE_REQUIRED'],
       ['unexpectedApplicationFunctionExecute', 'AUTH_APPLICATION_EXECUTE_FORBIDDEN'],
       ['publicCreate', 'AUTH_PUBLIC_CREATE_FORBIDDEN'],
       ['authCreate', 'AUTH_AUTH_CREATE_FORBIDDEN'],
@@ -293,7 +362,7 @@ describe('PostgreSQL privilege diagnostics', () => {
       assert.throws(
         () => validatePlannerAuthDiagnostics({
           ...base,
-          [field]: ['currentUserMatchesSession', 'ssl', 'canExecuteVerify'].includes(field) ? false : true,
+          [field]: ['currentUserMatchesSession', 'ssl'].includes(field) ? false : true,
           ...(field === 'unexpectedApplicationFunctionExecute'
             ? { unexpectedApplicationFunctions: [{ schema: 'public', name: 'test_function', signature: '' }] }
             : {}),
@@ -301,6 +370,27 @@ describe('PostgreSQL privilege diagnostics', () => {
         { code },
       )
     }
+    assert.throws(
+      () => validatePlannerAuthDiagnostics({
+        ...base,
+        authUsers: { ...noTablePrivileges, columnPrivileges: true },
+      }),
+      { code: 'AUTH_USERS_COLUMN_PRIVILEGES_FORBIDDEN' },
+    )
+    assert.throws(
+      () => validatePlannerAuthDiagnostics({
+        ...base,
+        authFunctions: { ...base.authFunctions, verify: { exists: false, canExecute: false } },
+      }),
+      { code: 'AUTH_VERIFY_FUNCTION_MISSING' },
+    )
+    assert.throws(
+      () => validatePlannerAuthDiagnostics({
+        ...base,
+        authFunctions: { ...base.authFunctions, uid: { exists: true, canExecute: true } },
+      }),
+      { code: 'AUTH_UID_EXECUTE_FORBIDDEN' },
+    )
   })
 })
 

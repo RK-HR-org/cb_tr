@@ -1,5 +1,6 @@
 import { getAuthPool, closeAuthPool } from '../db/auth-pool.mjs'
 import {
+  AUTH_FUNCTION_SIGNATURES,
   PrivilegeDiagnosticError,
   validatePlannerAuthDiagnostics,
 } from '../db/privilege-policy.mjs'
@@ -47,20 +48,26 @@ async function run() {
 
     const grants = await client.query(`
       SELECT
-        has_function_privilege(current_user, 'auth.verify_credentials(text,text)', 'EXECUTE')
-          AS can_execute_verify,
-        has_function_privilege(current_user, 'public.is_admin()', 'EXECUTE')
-          AS can_execute_is_admin,
-        CASE WHEN to_regclass('auth.users') IS NULL THEN false
-          ELSE has_table_privilege(current_user, 'auth.users', 'SELECT') END AS auth_select,
-        CASE WHEN to_regclass('auth.users') IS NULL THEN false
-          ELSE has_table_privilege(current_user, 'auth.users', 'INSERT') END AS auth_insert,
-        CASE WHEN to_regclass('auth.users') IS NULL THEN false
-          ELSE has_table_privilege(current_user, 'auth.users', 'UPDATE') END AS auth_update,
-        CASE WHEN to_regclass('auth.users') IS NULL THEN false
-          ELSE has_table_privilege(current_user, 'auth.users', 'DELETE') END AS auth_delete,
-        CASE WHEN to_regclass('auth.users') IS NULL THEN false
-          ELSE has_table_privilege(current_user, 'auth.users', 'TRUNCATE') END AS auth_truncate,
+        to_regclass('auth.users') IS NOT NULL AS auth_users_exists,
+        to_regclass('auth.app_sessions') IS NOT NULL AS auth_app_sessions_exists,
+        jsonb_build_object(
+          'select', CASE WHEN to_regclass('auth.users') IS NULL THEN false ELSE has_table_privilege(current_user, 'auth.users', 'SELECT') END,
+          'insert', CASE WHEN to_regclass('auth.users') IS NULL THEN false ELSE has_table_privilege(current_user, 'auth.users', 'INSERT') END,
+          'update', CASE WHEN to_regclass('auth.users') IS NULL THEN false ELSE has_table_privilege(current_user, 'auth.users', 'UPDATE') END,
+          'delete', CASE WHEN to_regclass('auth.users') IS NULL THEN false ELSE has_table_privilege(current_user, 'auth.users', 'DELETE') END,
+          'truncate', CASE WHEN to_regclass('auth.users') IS NULL THEN false ELSE has_table_privilege(current_user, 'auth.users', 'TRUNCATE') END,
+          'references', CASE WHEN to_regclass('auth.users') IS NULL THEN false ELSE has_table_privilege(current_user, 'auth.users', 'REFERENCES') END,
+          'trigger', CASE WHEN to_regclass('auth.users') IS NULL THEN false ELSE has_table_privilege(current_user, 'auth.users', 'TRIGGER') END
+        ) AS auth_users_privileges,
+        jsonb_build_object(
+          'select', CASE WHEN to_regclass('auth.app_sessions') IS NULL THEN false ELSE has_table_privilege(current_user, 'auth.app_sessions', 'SELECT') END,
+          'insert', CASE WHEN to_regclass('auth.app_sessions') IS NULL THEN false ELSE has_table_privilege(current_user, 'auth.app_sessions', 'INSERT') END,
+          'update', CASE WHEN to_regclass('auth.app_sessions') IS NULL THEN false ELSE has_table_privilege(current_user, 'auth.app_sessions', 'UPDATE') END,
+          'delete', CASE WHEN to_regclass('auth.app_sessions') IS NULL THEN false ELSE has_table_privilege(current_user, 'auth.app_sessions', 'DELETE') END,
+          'truncate', CASE WHEN to_regclass('auth.app_sessions') IS NULL THEN false ELSE has_table_privilege(current_user, 'auth.app_sessions', 'TRUNCATE') END,
+          'references', CASE WHEN to_regclass('auth.app_sessions') IS NULL THEN false ELSE has_table_privilege(current_user, 'auth.app_sessions', 'REFERENCES') END,
+          'trigger', CASE WHEN to_regclass('auth.app_sessions') IS NULL THEN false ELSE has_table_privilege(current_user, 'auth.app_sessions', 'TRIGGER') END
+        ) AS auth_app_sessions_privileges,
         CASE WHEN to_regclass('public.trainers') IS NULL THEN false
           ELSE has_table_privilege(current_user, 'public.trainers', 'SELECT') END AS trainers_select,
         CASE WHEN to_regclass('public.trainers') IS NULL THEN false
@@ -77,8 +84,20 @@ async function run() {
               has_column_privilege(current_user, format('%I.%I', c.table_schema, c.table_name), c.column_name, 'SELECT')
               OR has_column_privilege(current_user, format('%I.%I', c.table_schema, c.table_name), c.column_name, 'INSERT')
               OR has_column_privilege(current_user, format('%I.%I', c.table_schema, c.table_name), c.column_name, 'UPDATE')
+              OR has_column_privilege(current_user, format('%I.%I', c.table_schema, c.table_name), c.column_name, 'REFERENCES')
             )
         ) AS auth_users_column_privileges
+        ,EXISTS (
+          SELECT 1
+          FROM information_schema.columns c
+          WHERE c.table_schema = 'auth' AND c.table_name = 'app_sessions'
+            AND (
+              has_column_privilege(current_user, format('%I.%I', c.table_schema, c.table_name), c.column_name, 'SELECT')
+              OR has_column_privilege(current_user, format('%I.%I', c.table_schema, c.table_name), c.column_name, 'INSERT')
+              OR has_column_privilege(current_user, format('%I.%I', c.table_schema, c.table_name), c.column_name, 'UPDATE')
+              OR has_column_privilege(current_user, format('%I.%I', c.table_schema, c.table_name), c.column_name, 'REFERENCES')
+            )
+        ) AS auth_app_sessions_column_privileges
         ,EXISTS (
           SELECT 1
           FROM information_schema.tables t
@@ -102,26 +121,31 @@ async function run() {
         ) AS unexpected_default_privileges
     `)
     const grantRow = grants.rows[0]
-    const verifyFunction = await client.query(`
-      SELECT
-        to_regprocedure('auth.verify_credentials(text,text)') IS NOT NULL
-          AS function_exists,
-        CASE
-          WHEN to_regprocedure('auth.verify_credentials(text,text)') IS NULL THEN false
-          ELSE has_function_privilege(
-            current_user,
-            to_regprocedure('auth.verify_credentials(text,text)')::oid,
-            'EXECUTE'
-          )
-        END AS can_execute
-    `)
-    const verifyFunctionRow = verifyFunction.rows[0]
-    if (verifyFunctionRow?.function_exists !== true || verifyFunctionRow?.can_execute !== true) {
-      throw new PrivilegeDiagnosticError('AUTH_VERIFY_EXECUTE_REQUIRED', {
-        functionExists: verifyFunctionRow?.function_exists === true,
-        canExecute: verifyFunctionRow?.can_execute === true,
-      })
-    }
+    const authFunctionSignatures = [
+      ['verify', AUTH_FUNCTION_SIGNATURES.verify],
+      ['createSession', AUTH_FUNCTION_SIGNATURES.createSession],
+      ['validateSession', AUTH_FUNCTION_SIGNATURES.validateSession],
+      ['revokeSession', AUTH_FUNCTION_SIGNATURES.revokeSession],
+      ['revokeAllSessions', AUTH_FUNCTION_SIGNATURES.revokeAllSessions],
+      ['uid', AUTH_FUNCTION_SIGNATURES.uid],
+      ['jwt', AUTH_FUNCTION_SIGNATURES.jwt],
+    ]
+    const authFunctionsResult = await client.query(`
+      SELECT expected.name,
+             to_regprocedure(expected.signature) IS NOT NULL AS function_exists,
+             CASE WHEN to_regprocedure(expected.signature) IS NULL THEN false
+                  ELSE has_function_privilege(current_user, to_regprocedure(expected.signature)::oid, 'EXECUTE')
+             END AS can_execute
+      FROM (VALUES ${authFunctionSignatures.map(([, signature], index) => `($${index + 1}::text, $${index + 1 + authFunctionSignatures.length}::text)`).join(', ')})
+        AS expected(name, signature)
+    `, [
+      ...authFunctionSignatures.map(([name]) => name),
+      ...authFunctionSignatures.map(([, signature]) => signature),
+    ])
+    const authFunctions = Object.fromEntries(authFunctionsResult.rows.map((functionRow) => [
+      functionRow.name,
+      { exists: functionRow.function_exists === true, canExecute: functionRow.can_execute === true },
+    ]))
 
     const unexpectedFunctions = await client.query(`
       SELECT
@@ -141,6 +165,12 @@ async function run() {
         )
         AND p.oid IS DISTINCT FROM
           to_regprocedure('auth.verify_credentials(text,text)')::oid
+        AND p.oid IS DISTINCT FROM
+          to_regprocedure('auth.create_app_session(text,text)')::oid
+        AND p.oid IS DISTINCT FROM
+          to_regprocedure('auth.validate_app_session(text)')::oid
+        AND p.oid IS DISTINCT FROM
+          to_regprocedure('auth.revoke_app_session(text)')::oid
         AND has_function_privilege(current_user, p.oid, 'EXECUTE')
       ORDER BY n.nspname, p.proname, arguments
     `)
@@ -149,14 +179,18 @@ async function run() {
       ssl: ssl.rows[0]?.ssl === true,
       superuser: role.rows[0]?.rolsuper === true,
       bypassRls: role.rows[0]?.rolbypassrls === true,
-      authUsersSelect: grantRow.auth_select,
-      authUsersInsert: grantRow.auth_insert,
-      authUsersUpdate: grantRow.auth_update,
-      authUsersDelete: grantRow.auth_delete,
-      authUsersTruncate: grantRow.auth_truncate,
-      authUsersColumnPrivileges: grantRow.auth_users_column_privileges,
+      authUsers: {
+        exists: grantRow.auth_users_exists,
+        privileges: grantRow.auth_users_privileges,
+        columnPrivileges: grantRow.auth_users_column_privileges,
+      },
+      authAppSessions: {
+        exists: grantRow.auth_app_sessions_exists,
+        privileges: grantRow.auth_app_sessions_privileges,
+        columnPrivileges: grantRow.auth_app_sessions_column_privileges,
+      },
       applicationTablePrivileges: grantRow.application_table_privileges,
-      canExecuteVerify: verifyFunctionRow.can_execute === true,
+      authFunctions,
       unexpectedApplicationFunctions: unexpectedFunctions.rows.map((functionRow) => ({
         schema: functionRow.schema_name,
         name: functionRow.function_name,
@@ -199,9 +233,11 @@ async function run() {
       session_user: row.session_user_name,
       postgres_version: row.postgres_version,
       ssl: true,
-      can_execute_verify: true,
-      auth_users_privileges: false,
-      auth_users_column_privileges: false,
+      auth_functions: authFunctions,
+      auth_users_privileges: grantRow.auth_users_privileges,
+      auth_app_sessions_privileges: grantRow.auth_app_sessions_privileges,
+      auth_users_column_privileges: grantRow.auth_users_column_privileges,
+      auth_app_sessions_column_privileges: grantRow.auth_app_sessions_column_privileges,
       application_table_privileges: false,
       auth_users_truncate: false,
       trainers_select: false,
