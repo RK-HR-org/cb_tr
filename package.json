@@ -12,6 +12,7 @@
     "db:check": "node server/scripts/check-db.mjs",
     "db:check-auth": "node server/scripts/check-auth-db.mjs",
     "db:check-rls": "node server/scripts/check-rls.mjs",
+    "db:check-session-concurrency": "node server/scripts/check-session-concurrency.mjs",
     "preview": "vite preview",
     "start:api": "node server/index.mjs",
     "test:api": "node --test \"server/tests/*.test.mjs\""

@@ -91,7 +91,7 @@ export function loadRuntimeConfig({ loadEnv = true } = {}) {
   return runtimeConfig
 }
 
-export function loadDatabaseConfig({ loadEnv = true } = {}) {
+export function loadDatabaseConfig({ loadEnv = true, requirePassword = true } = {}) {
   if (loadEnv) loadServerEnv()
 
   const dbHost = process.env.DB_HOST
@@ -105,7 +105,7 @@ export function loadDatabaseConfig({ loadEnv = true } = {}) {
   if (!dbHost) throw new Error('DB_HOST is required')
   if (!dbName) throw new Error('DB_NAME is required')
   if (!dbUser) throw new Error('DB_USER is required')
-  if (!dbPassword) throw new Error('DB_PASSWORD is required')
+  if (requirePassword && !dbPassword) throw new Error('DB_PASSWORD is required')
   if (ssl && !sslCa && !sslCaPath) {
     throw new Error('DB_SSL_CA or DB_SSL_CA_PATH is required when DB_SSL=true')
   }
@@ -118,7 +118,7 @@ export function loadDatabaseConfig({ loadEnv = true } = {}) {
     }),
     database: dbName,
     user: dbUser,
-    password: dbPassword,
+    password: dbPassword || '',
     ssl,
     sslCa,
     sslCaPath,

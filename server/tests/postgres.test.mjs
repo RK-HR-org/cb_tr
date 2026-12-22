@@ -65,6 +65,15 @@ describe('PostgreSQL configuration and pool', () => {
     )
   })
 
+  it('can load connection settings without a business-role password', () => {
+    const config = withEnvironment(
+      { ...validEnvironment, DB_PASSWORD: undefined },
+      () => loadDatabaseConfig({ loadEnv: false, requirePassword: false }),
+    )
+    assert.equal(config.password, '')
+    assert.equal(config.host, 'db.example.test')
+  })
+
   it('creates an SSL pool with certificate verification enabled', () => {
     let receivedConfig
     class FakePool {
