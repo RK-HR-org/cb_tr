@@ -9,9 +9,11 @@
     "build": "vue-tsc -b && vite build",
     "check:architecture": "node scripts/check-architecture.mjs",
     "check": "npm run check:architecture && npm run build",
+    "db:check": "node server/scripts/check-db.mjs",
+    "db:check-rls": "node server/scripts/check-rls.mjs",
     "preview": "vite preview",
     "start:api": "node server/index.mjs",
-    "test:api": "node --test server/tests/health.test.mjs"
+    "test:api": "node --test \"server/tests/*.test.mjs\""
   },
   "dependencies": {
     "@dizzy_yakov/vue-gantt": "^1.10.0",

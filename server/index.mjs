@@ -1,6 +1,7 @@
 import { createServer } from 'node:http'
 import { createApp } from './app.mjs'
 import { config } from './config.mjs'
+import { closePool } from './db/pool.mjs'
 
 const app = createApp()
 const server = createServer(app)
@@ -11,9 +12,16 @@ function shutdown(signal) {
   if (shuttingDown) return
   shuttingDown = true
 
-  server.close((error) => {
+  server.close(async (error) => {
     if (error) {
       console.error(`Failed to stop API server after ${signal}`)
+      process.exitCode = 1
+    }
+
+    try {
+      await closePool()
+    } catch {
+      console.error('Failed to close PostgreSQL pool')
       process.exitCode = 1
     }
     process.exit()

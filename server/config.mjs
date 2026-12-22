@@ -5,13 +5,25 @@ import dotenv from 'dotenv'
 const serverDirectory = path.dirname(fileURLToPath(import.meta.url))
 const projectDirectory = path.resolve(serverDirectory, '..')
 
-dotenv.config({
-  path: path.join(projectDirectory, '.env.server'),
-  quiet: true,
-})
+let serverEnvLoaded = false
+
+function loadServerEnv() {
+  if (serverEnvLoaded) return
+  dotenv.config({
+    path: path.join(projectDirectory, '.env.server'),
+    quiet: true,
+  })
+  serverEnvLoaded = true
+}
 
 const DEFAULT_PORT = 3001
 const DEFAULT_HOST = '127.0.0.1'
+const DEFAULT_DB_PORT = 5432
+const DEFAULT_DB_SSL = true
+const DEFAULT_DB_POOL_MAX = 5
+const DEFAULT_DB_IDLE_TIMEOUT_MS = 30000
+const DEFAULT_DB_CONNECTION_TIMEOUT_MS = 10000
+const DEFAULT_DB_STATEMENT_TIMEOUT_MS = 30000
 
 function parsePort(value) {
   if (value === undefined || value === '') return DEFAULT_PORT
@@ -24,8 +36,82 @@ function parsePort(value) {
   return port
 }
 
+function parseInteger(value, name, { min = 0, defaultValue } = {}) {
+  if (value === undefined || value === '') {
+    if (defaultValue !== undefined) return defaultValue
+    throw new Error(`${name} is required`)
+  }
+
+  const parsed = Number(value)
+  if (!Number.isInteger(parsed) || parsed < min) {
+    throw new Error(`${name} must be an integer greater than or equal to ${min}`)
+  }
+
+  return parsed
+}
+
+function parseBoolean(value, name, defaultValue) {
+  if (value === undefined || value === '') return defaultValue
+  if (value === 'true') return true
+  if (value === 'false') return false
+  throw new Error(`${name} must be true or false`)
+}
+
 export const config = Object.freeze({
   port: parsePort(process.env.PORT),
   host: process.env.HOST || DEFAULT_HOST,
   nodeEnv: process.env.NODE_ENV || 'development',
 })
+
+export function loadDatabaseConfig({ loadEnv = true } = {}) {
+  if (loadEnv) loadServerEnv()
+
+  const dbHost = process.env.DB_HOST
+  const dbName = process.env.DB_NAME
+  const dbUser = process.env.DB_USER
+  const dbPassword = process.env.DB_PASSWORD
+  const ssl = parseBoolean(process.env.DB_SSL, 'DB_SSL', DEFAULT_DB_SSL)
+  const sslCa = process.env.DB_SSL_CA || ''
+  const sslCaPath = process.env.DB_SSL_CA_PATH || ''
+
+  if (!dbHost) throw new Error('DB_HOST is required')
+  if (!dbName) throw new Error('DB_NAME is required')
+  if (!dbUser) throw new Error('DB_USER is required')
+  if (!dbPassword) throw new Error('DB_PASSWORD is required')
+  if (ssl && !sslCa && !sslCaPath) {
+    throw new Error('DB_SSL_CA or DB_SSL_CA_PATH is required when DB_SSL=true')
+  }
+
+  return Object.freeze({
+    host: dbHost,
+    port: parseInteger(process.env.DB_PORT, 'DB_PORT', {
+      min: 1,
+      defaultValue: DEFAULT_DB_PORT,
+    }),
+    database: dbName,
+    user: dbUser,
+    password: dbPassword,
+    ssl,
+    sslCa,
+    sslCaPath,
+    max: parseInteger(process.env.DB_POOL_MAX, 'DB_POOL_MAX', {
+      min: 1,
+      defaultValue: DEFAULT_DB_POOL_MAX,
+    }),
+    idleTimeoutMillis: parseInteger(
+      process.env.DB_IDLE_TIMEOUT_MS,
+      'DB_IDLE_TIMEOUT_MS',
+      { defaultValue: DEFAULT_DB_IDLE_TIMEOUT_MS },
+    ),
+    connectionTimeoutMillis: parseInteger(
+      process.env.DB_CONNECTION_TIMEOUT_MS,
+      'DB_CONNECTION_TIMEOUT_MS',
+      { defaultValue: DEFAULT_DB_CONNECTION_TIMEOUT_MS },
+    ),
+    statementTimeoutMillis: parseInteger(
+      process.env.DB_STATEMENT_TIMEOUT_MS,
+      'DB_STATEMENT_TIMEOUT_MS',
+      { defaultValue: DEFAULT_DB_STATEMENT_TIMEOUT_MS },
+    ),
+  })
+}
