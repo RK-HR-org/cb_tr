@@ -1,4 +1,4 @@
-import { supabase } from '../../../shared/api/supabase'
+import { api } from '../../../shared/api/http-client'
 import type {
   CertificationStatus,
   TrainerCertification,
@@ -26,7 +26,7 @@ function certificationSaveError(error: unknown) {
 }
 
 export async function listCertificationStatuses(): Promise<CertificationStatus[]> {
-  const { data, error } = await supabase
+  const { data, error } = await api
     .from('certification_statuses')
     .select('code, name, grants_access')
     .eq('is_active', true)
@@ -38,7 +38,7 @@ export async function listCertificationStatuses(): Promise<CertificationStatus[]
 export async function listTrainerCertifications(
   trainerId: number,
 ): Promise<TrainerCertification[]> {
-  const { data, error } = await supabase
+  const { data, error } = await api
     .from('trainer_certifications')
     .select(CERTIFICATION_FIELDS)
     .eq('trainer_id', trainerId)
@@ -52,18 +52,18 @@ export async function saveTrainerCertification(
   id?: number | null,
 ): Promise<void> {
   const result = id
-    ? await supabase
+    ? await api
         .from('trainer_certifications')
         .update({ ...payload, updated_at: new Date().toISOString() })
         .eq('id', id)
-    : await supabase
+    : await api
         .from('trainer_certifications')
         .insert(payload)
   if (result.error) throw certificationSaveError(result.error)
 }
 
 export async function deleteTrainerCertification(id: number): Promise<void> {
-  const { error } = await supabase
+  const { error } = await api
     .from('trainer_certifications')
     .delete()
     .eq('id', id)
@@ -73,12 +73,12 @@ export async function deleteTrainerCertification(id: number): Promise<void> {
 export async function listEffectiveProjectIds(
   trainerId: number,
 ): Promise<number[]> {
-  const { data, error } = await supabase
+  const { data, error } = await api
     .from('trainer_effective_project_access')
     .select('project_id')
     .eq('trainer_id', trainerId)
   if (error) throw error
   return (data || [])
-    .map(row => row.project_id)
-    .filter((projectId): projectId is number => projectId !== null)
+    .map((row: any) => row.project_id)
+    .filter((projectId: any): projectId is number => projectId !== null)
 }

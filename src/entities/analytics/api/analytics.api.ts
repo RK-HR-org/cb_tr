@@ -1,4 +1,4 @@
-import { supabase } from '../../../shared/api/supabase'
+import { api } from '../../../shared/api/http-client'
 
 export type NamedItem = { id: number; name: string }
 export type TrainerSummary = { id: number; full_name: string }
@@ -11,11 +11,11 @@ export type AnalyticsEntry = {
 
 export async function getDashboardAnalyticsData() {
   const results = await Promise.all([
-    supabase.from('roles').select('id, name'),
-    supabase.from('trainers').select('id, full_name'),
-    supabase.from('trainer_projects').select('trainer_id, role_id, project_type_id, project_main_id'),
-    supabase.from('project_types').select('id, name'),
-    supabase.from('project_names').select('id, name'),
+    api.from('roles').select('id, name'),
+    api.from('trainers').select('id, full_name'),
+    api.from('trainer_projects').select('trainer_id, role_id, project_type_id, project_main_id'),
+    api.from('project_types').select('id, name'),
+    api.from('project_names').select('id, name'),
   ])
   const error = results.find(result => result.error)?.error
   if (error) throw error
@@ -30,11 +30,11 @@ export async function getDashboardAnalyticsData() {
 
 export async function getTrainerRoleMatrixData() {
   const results = await Promise.all([
-    supabase.from('trainers').select('id, full_name').order('full_name'),
-    supabase.from('trainer_projects').select('*', { count: 'exact', head: true }),
-    supabase.from('project_types').select('*', { count: 'exact', head: true }),
-    supabase.from('roles').select('id, name').order('id'),
-    supabase.from('trainer_projects').select('trainer_id, role_id'),
+    api.from('trainers').select('id, full_name').order('full_name'),
+    api.from('trainer_projects').select('*', { count: 'exact', head: true }),
+    api.from('project_types').select('*', { count: 'exact', head: true }),
+    api.from('roles').select('id, name').order('id'),
+    api.from('trainer_projects').select('trainer_id, role_id'),
   ])
   const error = results.find(result => result.error)?.error
   if (error) throw error

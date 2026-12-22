@@ -126,14 +126,21 @@ describe('Auth configuration and pool', () => {
     })
   })
 
-  it('rejects enabling the transitional route in production', () => {
+  it('requires an HTTPS application origin when auth is enabled in production', () => {
     assert.throws(
       () => withEnvironment(
         { NODE_ENV: 'production', AUTH_LOGIN_ENABLED: 'true' },
         () => loadRuntimeConfig({ loadEnv: false }),
       ),
-      /AUTH_LOGIN_ENABLED must be false in production/,
+      /APP_ORIGIN must be an HTTPS origin/,
     )
+
+    const runtime = withEnvironment(
+      { NODE_ENV: 'production', AUTH_LOGIN_ENABLED: 'true', HOST: '0.0.0.0', APP_ORIGIN: 'https://planner.example.test' },
+      () => loadRuntimeConfig({ loadEnv: false }),
+    )
+    assert.equal(runtime.authLoginEnabled, true)
+    assert.equal(runtime.appOrigin, 'https://planner.example.test')
   })
 
   it('allows the transitional route only on loopback hosts', () => {

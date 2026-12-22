@@ -1,5 +1,5 @@
-import type { Session, User } from '@supabase/supabase-js'
-import { supabase } from '../../../shared/api/supabase'
+import { apiRequest } from '../../../shared/api/http-client'
+import { httpAuth } from '../../../shared/api/http-client'
 import { isValidLogin, isValidPassword, toAuthEmail } from '../lib/credentials'
 import { mapUserToProfile } from '../lib/map-profile'
 import type { AppProfile } from '../../../shared/types'
@@ -7,6 +7,17 @@ import type { AppProfile } from '../../../shared/types'
 export type SignInResult =
   | { success: true; profile: AppProfile }
   | { success: false; message: string }
+
+type LocalUser = {
+  id: string
+  email?: string
+  user_metadata?: Record<string, unknown>
+  app_metadata: { role?: string; trainer_id?: number; full_name?: string }
+}
+
+type LocalSession = { user: LocalUser }
+type Session = LocalSession
+type User = LocalUser
 
 type ManageTrainerAuthAction =
   | { action: 'create'; trainer_id: number; login: string; password: string }
@@ -18,17 +29,19 @@ type ManageAccountAction =
   | { action: 'change_login'; new_login: string; current_password: string }
 
 async function invokeManageTrainerAuth(body: ManageTrainerAuthAction) {
-  const { data, error } = await supabase.functions.invoke('manage-trainer-auth', { body })
-  if (error) throw error
-  if (data?.error) throw new Error(String(data.error))
-  return data
+  return apiRequest('/admin/trainer-auth', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
 }
 
 async function invokeManageAccount(body: ManageAccountAction) {
-  const { data, error } = await supabase.functions.invoke('manage-account', { body })
-  if (error) throw error
-  if (data?.error) throw new Error(String(data.error))
-  return data
+  return apiRequest('/account', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
 }
 
 export async function signIn(login: string, password: string): Promise<SignInResult> {
@@ -37,7 +50,7 @@ export async function signIn(login: string, password: string): Promise<SignInRes
     return { success: false, message: 'Введите логин и пароль' }
   }
 
-  const { data, error } = await supabase.auth.signInWithPassword({
+  const { data, error } = await httpAuth.auth.signInWithPassword({
     email: toAuthEmail(normalizedLogin),
     password,
   })
@@ -48,7 +61,7 @@ export async function signIn(login: string, password: string): Promise<SignInRes
 
   const profile = mapUserToProfile(data.user)
   if (!profile) {
-    await supabase.auth.signOut()
+    await httpAuth.auth.signOut()
     return { success: false, message: 'Учётная запись не имеет доступа к приложению' }
   }
 
@@ -56,12 +69,12 @@ export async function signIn(login: string, password: string): Promise<SignInRes
 }
 
 export async function signOut(): Promise<void> {
-  const { error } = await supabase.auth.signOut()
+  const { error } = await httpAuth.auth.signOut()
   if (error) throw error
 }
 
 export async function getSession(): Promise<Session | null> {
-  const { data, error } = await supabase.auth.getSession()
+  const { data, error } = await httpAuth.auth.getSession()
   if (error) throw error
   return data.session
 }
@@ -71,12 +84,9 @@ export function getProfileFromSession(session: Session | null): AppProfile | nul
 }
 
 export function onAuthStateChange(
-  callback: (profile: AppProfile | null, user: User | null) => void,
+  _callback: (profile: AppProfile | null, user: User | null) => void,
 ) {
-  const { data } = supabase.auth.onAuthStateChange((_event, session) => {
-    callback(mapUserToProfile(session?.user), session?.user ?? null)
-  })
-  return data.subscription
+  return { unsubscribe() {} }
 }
 
 export async function createTrainerAuth(

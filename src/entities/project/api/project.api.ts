@@ -1,4 +1,4 @@
-import { supabase } from '../../../shared/api/supabase'
+import { api } from '../../../shared/api/http-client'
 import type {
   AnnualBudgetItem,
   Project,
@@ -67,7 +67,7 @@ function projectSaveError(error: unknown) {
 }
 
 export async function listProjects(): Promise<Project[]> {
-  const { data, error } = await supabase
+  const { data, error } = await api
     .from('project_names')
     .select(PROJECT_FIELDS)
     .order('parent_project_id', { ascending: true, nullsFirst: true })
@@ -78,7 +78,7 @@ export async function listProjects(): Promise<Project[]> {
 }
 
 export async function listProjectTypes(): Promise<ProjectType[]> {
-  const { data, error } = await supabase
+  const { data, error } = await api
     .from('project_types')
     .select('id, name, weight')
     .order('name')
@@ -88,7 +88,7 @@ export async function listProjectTypes(): Promise<ProjectType[]> {
 
 export async function getProject(id: number | string): Promise<Project | null> {
   const projectId = Number(id)
-  const { data, error } = await supabase
+  const { data, error } = await api
     .from('project_names')
     .select(PROJECT_FIELDS)
     .eq('id', projectId)
@@ -98,7 +98,7 @@ export async function getProject(id: number | string): Promise<Project | null> {
 }
 
 export async function listProjectStatuses(): Promise<ProjectReference[]> {
-  const { data, error } = await supabase
+  const { data, error } = await api
     .from('project_statuses')
     .select('code, name')
     .eq('is_active', true)
@@ -108,7 +108,7 @@ export async function listProjectStatuses(): Promise<ProjectReference[]> {
 }
 
 export async function listProjectDeliveryFormats(): Promise<ProjectReference[]> {
-  const { data, error } = await supabase
+  const { data, error } = await api
     .from('project_delivery_formats')
     .select('code, name')
     .eq('is_active', true)
@@ -118,7 +118,7 @@ export async function listProjectDeliveryFormats(): Promise<ProjectReference[]> 
 }
 
 export async function listAnnualBudgetItems(): Promise<AnnualBudgetItem[]> {
-  const { data, error } = await supabase
+  const { data, error } = await api
     .from('annual_budget_items')
     .select('id, name')
     .eq('is_active', true)
@@ -128,7 +128,7 @@ export async function listAnnualBudgetItems(): Promise<AnnualBudgetItem[]> {
 }
 
 export async function listDirections(): Promise<ProjectDirection[]> {
-  const { data, error } = await supabase
+  const { data, error } = await api
     .from('directions')
     .select('id, name')
     .eq('is_active', true)
@@ -142,7 +142,7 @@ export async function saveProject(
   id?: number | null,
 ): Promise<Project> {
   const { direction_ids: directionIds, ...projectPayload } = payload
-  const { data: projectId, error } = await supabase.rpc('save_project_card', {
+  const { data: projectId, error } = await api.rpc('save_project_card', {
     p_project_id: id ?? null,
     p_payload: projectPayload,
     p_direction_ids: directionIds,

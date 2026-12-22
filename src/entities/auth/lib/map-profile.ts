@@ -1,5 +1,11 @@
-import type { User } from '@supabase/supabase-js'
 import type { AppProfile } from '../../../shared/types'
+
+export type LocalUser = {
+  id: string
+  email?: string
+  user_metadata?: Record<string, unknown>
+  app_metadata: AppMetadata
+}
 
 type AppMetadata = {
   role?: string
@@ -7,7 +13,7 @@ type AppMetadata = {
   full_name?: string
 }
 
-export function mapUserToProfile(user: User | null | undefined): AppProfile | null {
+export function mapUserToProfile(user: LocalUser | null | undefined): AppProfile | null {
   if (!user) return null
 
   const metadata = user.app_metadata as AppMetadata

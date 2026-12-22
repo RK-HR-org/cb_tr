@@ -1,4 +1,4 @@
-import { supabase } from '../../../shared/api/supabase'
+import { api } from '../../../shared/api/http-client'
 import type { Json } from '../../../shared/api/supabase/database.types'
 import type { ActivityPayload } from '../../activity/model/types'
 import type {
@@ -18,7 +18,7 @@ export async function submitActivityChange(
   trainerProjectId: number | null,
   payload: ActivityPayload | null,
 ): Promise<number | null> {
-  const { data, error } = await supabase.rpc('submit_trainer_activity_change', {
+  const { data, error } = await api.rpc('submit_trainer_activity_change', {
     p_change_type: changeType,
     p_trainer_project_id: trainerProjectId,
     p_payload: payload as unknown as Json,
@@ -28,7 +28,7 @@ export async function submitActivityChange(
 }
 
 export async function listPendingChangeRequests(): Promise<ActivityChangeRequestListItem[]> {
-  const { data, error } = await supabase
+  const { data, error } = await api
     .from('activity_change_requests')
     .select(`${REQUEST_FIELDS}, trainers (full_name)`)
     .eq('status', 'pending')
@@ -38,13 +38,13 @@ export async function listPendingChangeRequests(): Promise<ActivityChangeRequest
 }
 
 export async function countPendingChangeRequests(): Promise<number> {
-  const { data, error } = await supabase.rpc('count_pending_activity_change_requests')
+  const { data, error } = await api.rpc('count_pending_activity_change_requests')
   if (error) throw error
   return Number(data) || 0
 }
 
 export async function getChangeRequest(id: number): Promise<ActivityChangeRequest> {
-  const { data, error } = await supabase
+  const { data, error } = await api
     .from('activity_change_requests')
     .select(REQUEST_FIELDS)
     .eq('id', id)
@@ -56,7 +56,7 @@ export async function getChangeRequest(id: number): Promise<ActivityChangeReques
 export async function listTrainerPendingRequests(
   trainerId: number,
 ): Promise<ActivityChangeRequest[]> {
-  const { data, error } = await supabase
+  const { data, error } = await api
     .from('activity_change_requests')
     .select(REQUEST_FIELDS)
     .eq('trainer_id', trainerId)
@@ -67,14 +67,14 @@ export async function listTrainerPendingRequests(
 }
 
 export async function approveChangeRequest(id: number): Promise<void> {
-  const { error } = await supabase.rpc('approve_activity_change', {
+  const { error } = await api.rpc('approve_activity_change', {
     p_request_id: id,
   })
   if (error) throw error
 }
 
 export async function rejectChangeRequest(id: number, notes?: string): Promise<void> {
-  const { error } = await supabase.rpc('reject_activity_change', {
+  const { error } = await api.rpc('reject_activity_change', {
     p_request_id: id,
     p_notes: notes ?? null,
   })

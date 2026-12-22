@@ -1,4 +1,4 @@
-import { supabase } from '../../../shared/api/supabase'
+import { api } from '../../../shared/api/http-client'
 import type {
   MaterialReference,
   ProjectMaterial,
@@ -22,7 +22,7 @@ function materialApiError(error: unknown) {
 }
 
 export async function listMaterialTypes(): Promise<MaterialReference[]> {
-  const { data, error } = await supabase
+  const { data, error } = await api
     .from('material_types')
     .select('code, name')
     .eq('is_active', true)
@@ -32,7 +32,7 @@ export async function listMaterialTypes(): Promise<MaterialReference[]> {
 }
 
 export async function listMaterialStatuses(): Promise<MaterialReference[]> {
-  const { data, error } = await supabase
+  const { data, error } = await api
     .from('material_statuses')
     .select('code, name')
     .eq('is_active', true)
@@ -44,7 +44,7 @@ export async function listMaterialStatuses(): Promise<MaterialReference[]> {
 export async function listProjectMaterials(
   projectId: number,
 ): Promise<ProjectMaterial[]> {
-  const { data, error } = await supabase
+  const { data, error } = await api
     .from('project_materials')
     .select(MATERIAL_FIELDS)
     .eq('project_id', projectId)
@@ -58,16 +58,16 @@ export async function saveProjectMaterial(
   id?: number | null,
 ): Promise<void> {
   const result = id
-    ? await supabase
+    ? await api
         .from('project_materials')
         .update({ ...payload, updated_at: new Date().toISOString() })
         .eq('id', id)
-    : await supabase.from('project_materials').insert(payload)
+    : await api.from('project_materials').insert(payload)
   if (result.error) throw materialApiError(result.error)
 }
 
 export async function deleteProjectMaterial(id: number): Promise<void> {
-  const { error } = await supabase
+  const { error } = await api
     .from('project_materials')
     .delete()
     .eq('id', id)

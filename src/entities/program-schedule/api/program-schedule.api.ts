@@ -1,4 +1,4 @@
-import { supabase } from '../../../shared/api/supabase'
+import { api } from '../../../shared/api/http-client'
 import { toLocalDateString, parseLocalDate } from '../../../shared/lib/date'
 import type {
   PlannedModule,
@@ -115,7 +115,7 @@ export function calculateProgramSchedule(
 }
 
 export async function saveProgramSchedule(draft: ProgramScheduleDraft): Promise<number> {
-  const { data, error } = await supabase.rpc('save_program_schedule', {
+  const { data, error } = await api.rpc('save_program_schedule', {
     p_program_project_id: draft.program_project_id,
     p_start_date: draft.start_date,
     p_gap_value: draft.gap_value,
@@ -128,12 +128,12 @@ export async function saveProgramSchedule(draft: ProgramScheduleDraft): Promise<
 }
 
 export async function listOccupiedProgramScheduleDates(): Promise<OccupiedDateRange[]> {
-  const { data, error } = await supabase
+  const { data, error } = await api
     .from('admin_calendar_events')
     .select('start_date, end_date, start_datetime, end_datetime')
   if (error) throw error
-  return (data || []).map(row => ({
+  return (data || []).map((row: any) => ({
     start_date: row.start_date || String(row.start_datetime || '').slice(0, 10),
     end_date: row.end_date || String(row.end_datetime || '').slice(0, 10),
-  })).filter(row => row.start_date && row.end_date)
+  })).filter((row: any) => row.start_date && row.end_date)
 }

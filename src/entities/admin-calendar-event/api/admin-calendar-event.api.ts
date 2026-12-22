@@ -1,4 +1,4 @@
-import { supabase } from '../../../shared/api/supabase'
+import { api } from '../../../shared/api/http-client'
 import { toLocalDateString } from '../../../shared/lib/date'
 import { listProductionCalendarDays } from '../../production-calendar'
 import { formSchedulePayload } from '../model/form'
@@ -30,7 +30,7 @@ const EVENT_LIST_FIELDS = `
 export async function listAdminCalendarEventLocationOptions(
   currentLocationId: number | null = null,
 ): Promise<SelectOption[]> {
-  let query = supabase
+  let query = api
     .from('locations')
     .select('id, name, is_active')
     .order('name')
@@ -41,14 +41,14 @@ export async function listAdminCalendarEventLocationOptions(
 
   const { data, error } = await query
   if (error) throw error
-  return (data || []).map(location => ({
+  return (data || []).map((location: any) => ({
     value: location.id,
     label: location.is_active ? location.name : `${location.name} (неактивна)`,
   }))
 }
 
 export async function listAdminCalendarEvents(): Promise<AdminCalendarEventListItem[]> {
-  const { data, error } = await supabase
+  const { data, error } = await api
     .from('admin_calendar_events')
     .select(EVENT_LIST_FIELDS)
     .order('start_date', { ascending: true, nullsFirst: false })
@@ -59,7 +59,7 @@ export async function listAdminCalendarEvents(): Promise<AdminCalendarEventListI
 }
 
 export async function getAdminCalendarEvent(id: number): Promise<AdminCalendarEventRecord> {
-  const { data, error } = await supabase
+  const { data, error } = await api
     .from('admin_calendar_events')
     .select(EVENT_FIELDS)
     .eq('id', id)
@@ -69,29 +69,29 @@ export async function getAdminCalendarEvent(id: number): Promise<AdminCalendarEv
 }
 
 export async function getAdminCalendarEventTrainerIds(id: number): Promise<number[]> {
-  const { data, error } = await supabase
+  const { data, error } = await api
     .from('admin_calendar_event_trainers')
     .select('trainer_id')
     .eq('event_id', id)
   if (error) throw error
-  return (data || []).map(row => row.trainer_id)
+  return (data || []).map((row: any) => row.trainer_id)
 }
 
 export async function listAdminCalendarEventTrainerNames(): Promise<Map<number, string[]>> {
   const [{ data: assignments, error: assignmentsError }, { data: trainerRows, error: trainersError }] =
     await Promise.all([
-      supabase.from('admin_calendar_event_trainers').select('event_id, trainer_id'),
-      supabase.from('trainers').select('id, full_name'),
+      api.from('admin_calendar_event_trainers').select('event_id, trainer_id'),
+      api.from('trainers').select('id, full_name'),
     ])
   if (assignmentsError) throw assignmentsError
   if (trainersError) throw trainersError
 
   const namesByTrainerId = new Map(
-    (trainerRows || []).map(row => [row.id, row.full_name]),
+    (trainerRows || []).map((row: any) => [row.id, row.full_name]),
   )
   const namesByEventId = new Map<number, string[]>()
   for (const assignment of assignments || []) {
-    const name = namesByTrainerId.get(assignment.trainer_id)?.trim()
+    const name = String(namesByTrainerId.get((assignment as any).trainer_id) || '').trim()
     if (!name) continue
     const names = namesByEventId.get(assignment.event_id) || []
     names.push(name)
@@ -103,16 +103,16 @@ export async function listAdminCalendarEventTrainerNames(): Promise<Map<number, 
 export async function listFutureAdminCalendarEventIds(id: number): Promise<number[]> {
   const event = await getAdminCalendarEvent(id)
   if (!event.recurrence_until) return [id]
-  const { data, error } = await supabase
+  const { data, error } = await api
     .from('admin_calendar_events')
     .select('id, start_datetime, start_date')
     .eq('series_id', event.series_id)
   if (error) throw error
   const now = new Date()
   const today = toLocalDateString(now)
-  return (data || []).filter(row => row.start_datetime
+  return (data || []).filter((row: any) => row.start_datetime
     ? new Date(row.start_datetime) >= now
-    : Boolean(row.start_date && row.start_date >= today)).map(row => row.id)
+    : Boolean(row.start_date && row.start_date >= today)).map((row: any) => row.id)
 }
 
 function cloneDate(value: Date): Date {
@@ -289,7 +289,7 @@ export async function saveAdminCalendarEvent(command: {
   if (command.recordId) {
     const current = await getAdminCalendarEvent(command.recordId)
     const schedule = formSchedulePayload(command.form)
-    const { error } = await supabase
+    const { error } = await api
       .from('admin_calendar_events')
       .update({
         project_main_id: command.form.project_main_id,
@@ -315,9 +315,9 @@ export async function saveAdminCalendarEvent(command: {
     command.recurrenceKind,
     command.copiedFromEventId,
   )
-  const { data, error } = await supabase.from('admin_calendar_events').insert(rows).select('id')
+  const { data, error } = await api.from('admin_calendar_events').insert(rows).select('id')
   if (error) throw error
-  return { count: rows.length, eventIds: (data || []).map(row => row.id) }
+  return { count: rows.length, eventIds: (data || []).map((row: any) => row.id) }
 }
 
 export async function syncAdminCalendarEventTrainers(
@@ -325,7 +325,7 @@ export async function syncAdminCalendarEventTrainers(
   trainerIds: number[],
 ): Promise<void> {
   if (!eventIds.length) return
-  const { error } = await supabase.rpc('sync_admin_calendar_event_trainers', {
+  const { error } = await api.rpc('sync_admin_calendar_event_trainers', {
     p_event_ids: eventIds,
     p_trainer_ids: trainerIds,
   })
@@ -334,13 +334,13 @@ export async function syncAdminCalendarEventTrainers(
 
 export async function deleteAdminCalendarEvent(id: number, futureSeries = false): Promise<number> {
   if (futureSeries) {
-    const { data, error } = await supabase.rpc('delete_admin_calendar_event_future_series', {
+    const { data, error } = await api.rpc('delete_admin_calendar_event_future_series', {
       p_event_id: id,
     })
     if (error) throw error
     return Number(data || 0)
   }
-  const { data, error } = await supabase.rpc('delete_admin_calendar_events', {
+  const { data, error } = await api.rpc('delete_admin_calendar_events', {
     p_event_ids: [id],
   })
   if (error) throw error
@@ -354,7 +354,7 @@ export async function updateAdminCalendarEventSchedule(
     'start_date' | 'end_date' | 'start_datetime' | 'end_datetime'
   >,
 ): Promise<void> {
-  const { error } = await supabase
+  const { error } = await api
     .from('admin_calendar_events')
     .update({ ...patch, updated_at: new Date().toISOString() })
     .eq('id', id)

@@ -1,1 +1,1 @@
-export { supabase } from './client'
+export { httpAuth } from './client'

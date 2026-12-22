@@ -1,4 +1,4 @@
-import { supabase } from '../../../shared/api/supabase'
+import { api } from '../../../shared/api/http-client'
 import { invalidateCache } from '../../../shared/lib/cache'
 import type {
   DictionaryPayload,
@@ -8,7 +8,7 @@ import type {
 
 export async function listDictionary(table: DictionaryTable): Promise<DictionaryRecord[]> {
   if (table === 'project_names') {
-    const { data, error } = await supabase
+    const { data, error } = await api
       .from('project_names')
       .select(`
         id, name, audit_index, weight, status_code, project_type_id,
@@ -19,7 +19,7 @@ export async function listDictionary(table: DictionaryTable): Promise<Dictionary
     return (data || []) as DictionaryRecord[]
   }
 
-  const { data, error } = await supabase
+  const { data, error } = await api
     .from(table)
     .select('*')
     .order('id', { ascending: true })
@@ -33,8 +33,8 @@ export async function saveDictionaryRecord(
   id?: number | null,
 ): Promise<void> {
   const result = id
-    ? await supabase.from(table).update(payload).eq('id', id)
-    : await supabase.from(table).insert(payload as never)
+    ? await api.from(table).update(payload).eq('id', id)
+    : await api.from(table).insert(payload as never)
   if (result.error) throw result.error
   if (table === 'trainers') invalidateCache('trainers')
 }
@@ -43,7 +43,7 @@ export async function deleteDictionaryRecord(
   table: DictionaryTable,
   id: number,
 ): Promise<void> {
-  const { error } = await supabase.from(table).delete().eq('id', id)
+  const { error } = await api.from(table).delete().eq('id', id)
   if (error) throw error
   if (table === 'trainers') invalidateCache('trainers')
 }

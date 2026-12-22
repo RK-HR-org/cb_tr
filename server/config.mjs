@@ -74,6 +74,7 @@ export function loadRuntimeConfig({ loadEnv = true } = {}) {
     port: parsePort(process.env.PORT),
     host: process.env.HOST || DEFAULT_HOST,
     nodeEnv: process.env.NODE_ENV || 'development',
+    appOrigin: process.env.APP_ORIGIN || '',
     authLoginEnabled: parseBoolean(
       process.env.AUTH_LOGIN_ENABLED,
       'AUTH_LOGIN_ENABLED',
@@ -103,15 +104,28 @@ export function loadRuntimeConfig({ loadEnv = true } = {}) {
     }),
   })
 
-  if (runtimeConfig.nodeEnv === 'production' && runtimeConfig.authLoginEnabled) {
-    throw new Error('AUTH_LOGIN_ENABLED must be false in production at this stage')
-  }
   if (
     runtimeConfig.authLoginEnabled &&
+    runtimeConfig.nodeEnv !== 'production' &&
     runtimeConfig.host !== '127.0.0.1' &&
     runtimeConfig.host !== '::1'
   ) {
     throw new Error('AUTH_LOGIN_ENABLED requires HOST to be a loopback address')
+  }
+  if (runtimeConfig.authLoginEnabled && runtimeConfig.nodeEnv === 'production') {
+    let validOrigin = false
+    try {
+      const origin = new URL(runtimeConfig.appOrigin)
+      validOrigin = origin.protocol === 'https:'
+        && origin.origin === runtimeConfig.appOrigin
+        && !origin.username
+        && !origin.password
+    } catch {
+      validOrigin = false
+    }
+    if (!validOrigin) {
+      throw new Error('APP_ORIGIN must be an HTTPS origin when AUTH_LOGIN_ENABLED is enabled in production')
+    }
   }
 
   return runtimeConfig

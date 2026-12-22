@@ -1,4 +1,4 @@
-import { supabase } from '../../../shared/api/supabase'
+import { api } from '../../../shared/api/http-client'
 import { cached, invalidateCache } from '../../../shared/lib/cache'
 import type { SelectOption } from '../../../shared/types'
 import type {
@@ -27,7 +27,7 @@ function trainerSaveError(error: unknown) {
 
 export async function listTrainers(): Promise<Trainer[]> {
   return cached('trainers', async () => {
-    const { data, error } = await supabase
+    const { data, error } = await api
       .from('trainers')
       .select(TRAINER_FIELDS)
       .order('full_name')
@@ -38,7 +38,7 @@ export async function listTrainers(): Promise<Trainer[]> {
 
 export async function getTrainer(id: number | string): Promise<Trainer | null> {
   const trainerId = Number(id)
-  const { data, error } = await supabase
+  const { data, error } = await api
     .from('trainers')
     .select(TRAINER_FIELDS)
     .eq('id', trainerId)
@@ -59,8 +59,8 @@ export async function saveTrainer(
   id?: number | null,
 ): Promise<Trainer> {
   const query = id
-    ? supabase.from('trainers').update(payload).eq('id', id)
-    : supabase.from('trainers').insert(payload)
+    ? api.from('trainers').update(payload).eq('id', id)
+    : api.from('trainers').insert(payload)
   const { data, error } = await query.select(TRAINER_FIELDS).single()
   if (error) throw trainerSaveError(error)
   invalidateCache('trainers')
@@ -68,7 +68,7 @@ export async function saveTrainer(
 }
 
 export async function listCities(): Promise<TrainerReference[]> {
-  const { data, error } = await supabase
+  const { data, error } = await api
     .from('cities')
     .select('id, name')
     .eq('is_active', true)
@@ -78,7 +78,7 @@ export async function listCities(): Promise<TrainerReference[]> {
 }
 
 export async function listDivisions(): Promise<TrainerReference[]> {
-  const { data, error } = await supabase
+  const { data, error } = await api
     .from('divisions')
     .select('id, name')
     .eq('is_active', true)

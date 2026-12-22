@@ -1,4 +1,4 @@
-import { supabase } from '../../../shared/api/supabase'
+import { api } from '../../../shared/api/http-client'
 import type { Json } from '../../../shared/api/supabase/database.types'
 import { cached } from '../../../shared/lib/cache'
 import type { SelectOption } from '../../../shared/types'
@@ -76,8 +76,8 @@ export async function getActivityReferences(): Promise<ActivityReferences> {
 
 async function loadActivityReferences(): Promise<ActivityReferences> {
   const results = await Promise.all([
-    supabase.from('project_types').select('id, name').order('name'),
-    supabase
+    api.from('project_types').select('id, name').order('name'),
+    api
       .from('project_names')
       .select(`
         id, name, module_position,
@@ -86,10 +86,10 @@ async function loadActivityReferences(): Promise<ActivityReferences> {
       .order('parent_project_id', { ascending: true, nullsFirst: true })
       .order('module_position', { ascending: true, nullsFirst: false })
       .order('name'),
-    supabase.from('roles').select('id, name').order('name'),
-    supabase.from('activity_types').select('id, name').eq('is_active', true).order('name'),
-    supabase.from('delivery_formats').select('id, name').eq('is_active', true).order('name'),
-    supabase.from('recurrence_types').select('id, name').eq('is_active', true).order('name'),
+    api.from('roles').select('id, name').order('name'),
+    api.from('activity_types').select('id, name').eq('is_active', true).order('name'),
+    api.from('delivery_formats').select('id, name').eq('is_active', true).order('name'),
+    api.from('recurrence_types').select('id, name').eq('is_active', true).order('name'),
   ])
   const error = results.find(result => result.error)?.error
   if (error) throw error
@@ -111,7 +111,7 @@ async function loadActivityReferences(): Promise<ActivityReferences> {
 }
 
 export async function getActivity(id: number): Promise<ActivityRecord> {
-  const { data, error } = await supabase
+  const { data, error } = await api
     .from('trainer_projects')
     .select(ACTIVITY_FIELDS)
     .eq('id', id)
@@ -122,12 +122,12 @@ export async function getActivity(id: number): Promise<ActivityRecord> {
 
 export async function getActivityParticipantIds(record: ActivityRecord): Promise<number[]> {
   if (!record.event_group_id) return [record.trainer_id]
-  const { data, error } = await supabase
+  const { data, error } = await api
     .from('trainer_projects')
     .select('trainer_id')
     .eq('event_group_id', record.event_group_id)
   if (error) throw error
-  return (data || []).map(row => row.trainer_id)
+  return (data || []).map((row: any) => row.trainer_id)
 }
 
 function applyPendingOverlays<T extends ActivityListItem>(
@@ -197,7 +197,7 @@ async function mergeTrainerPendingChanges<T extends ActivityListItem>(
 }
 
 export async function listActivitiesByTrainer(trainerId: number): Promise<ActivityListItem[]> {
-  const { data, error } = await supabase
+  const { data, error } = await api
     .from('trainer_projects')
     .select(ACTIVITY_LIST_FIELDS)
     .eq('trainer_id', trainerId)
@@ -213,7 +213,7 @@ export async function listCalendarActivities(trainerId: number): Promise<Activit
 }
 
 export async function listAllActivities(): Promise<ActivityListItem[]> {
-  const { data, error } = await supabase
+  const { data, error } = await api
     .from('trainer_projects')
     .select(ACTIVITY_LIST_FIELDS)
     .order('id', { ascending: true })
@@ -315,7 +315,7 @@ export async function listGanttActivities(options: {
   let offset = 0
 
   while (true) {
-    const { data, error } = await supabase
+    const { data, error } = await api
       .rpc('list_gantt_activities_with_location', {
         p_from: options.from,
         p_to: options.to,
@@ -340,18 +340,18 @@ async function reconcileGroupParticipants(
   participantIds: number[],
   payload: ActivityPayload,
 ): Promise<void> {
-  const existingResult = await supabase
+  const existingResult = await api
     .from('trainer_projects')
     .select('trainer_id')
     .eq('event_group_id', groupId)
   if (existingResult.error) throw existingResult.error
 
-  const existingIds = (existingResult.data || []).map(row => row.trainer_id)
-  const removedIds = existingIds.filter(id => !participantIds.includes(id))
+  const existingIds = (existingResult.data || []).map((row: any) => row.trainer_id)
+  const removedIds = existingIds.filter((id: any) => !participantIds.includes(id))
   const addedIds = participantIds.filter(id => !existingIds.includes(id))
 
   if (removedIds.length) {
-    const result = await supabase
+    const result = await api
       .from('trainer_projects')
       .delete()
       .eq('event_group_id', groupId)
@@ -360,7 +360,7 @@ async function reconcileGroupParticipants(
   }
 
   if (addedIds.length) {
-    const result = await supabase.from('trainer_projects').insert(
+    const result = await api.from('trainer_projects').insert(
       addedIds.map(trainerId => ({
         ...payload,
         trainer_id: trainerId,
@@ -382,7 +382,7 @@ export async function saveActivity(command: SaveActivityCommand): Promise<void> 
     return
   }
 
-  const rpcResult = await supabase.rpc('save_trainer_activity', {
+  const rpcResult = await api.rpc('save_trainer_activity', {
     p_record_id: command.recordId,
     p_trainer_id: command.trainerId,
     p_participant_ids: participantIds,
@@ -392,13 +392,13 @@ export async function saveActivity(command: SaveActivityCommand): Promise<void> 
   if (!rpcResult.error) return
   // Compatibility while the migration is being deployed. Once every
   // environment has the function, this fallback can be removed.
-  if (!['PGRST202', '42883'].includes(rpcResult.error.code || '')) {
+  if (!['PGRST202', '42883'].includes((rpcResult.error as { code?: string }).code || '')) {
     throw rpcResult.error
   }
 
   if (!command.recordId) {
     const groupId = participantIds.length > 1 ? crypto.randomUUID() : null
-    const result = await supabase.from('trainer_projects').insert(
+    const result = await api.from('trainer_projects').insert(
       participantIds.map(trainerId => ({
         ...command.payload,
         trainer_id: trainerId,
@@ -412,7 +412,7 @@ export async function saveActivity(command: SaveActivityCommand): Promise<void> 
   const current = await getActivity(command.recordId)
   if (current.event_group_id) {
     if (!command.canManageParticipants) {
-      const updateResult = await supabase
+      const updateResult = await api
         .from('trainer_projects')
         .update(command.payload)
         .eq('id', command.recordId)
@@ -420,7 +420,7 @@ export async function saveActivity(command: SaveActivityCommand): Promise<void> 
       if (updateResult.error) throw updateResult.error
       return
     }
-    const updateResult = await supabase
+    const updateResult = await api
       .from('trainer_projects')
       .update(command.payload)
       .eq('event_group_id', current.event_group_id)
@@ -430,7 +430,7 @@ export async function saveActivity(command: SaveActivityCommand): Promise<void> 
   }
 
   const groupId = participantIds.length > 1 ? crypto.randomUUID() : null
-  const updateResult = await supabase
+  const updateResult = await api
     .from('trainer_projects')
     .update({
       ...command.payload,
@@ -442,7 +442,7 @@ export async function saveActivity(command: SaveActivityCommand): Promise<void> 
   if (updateResult.error) throw updateResult.error
 
   if (groupId) {
-    const insertResult = await supabase.from('trainer_projects').insert(
+    const insertResult = await api.from('trainer_projects').insert(
       participantIds.slice(1).map(trainerId => ({
         ...command.payload,
         trainer_id: trainerId,
@@ -465,7 +465,7 @@ export async function deleteActivity(
 
   const current = await getActivity(recordId)
   if (current.event_group_id && !canManageParticipants) {
-    const { error } = await supabase
+    const { error } = await api
       .from('trainer_projects')
       .delete()
       .eq('id', recordId)
@@ -474,7 +474,7 @@ export async function deleteActivity(
     return
   }
 
-  let query = supabase.from('trainer_projects').delete()
+  let query = api.from('trainer_projects').delete()
   query = current.event_group_id
     ? query.eq('event_group_id', current.event_group_id)
     : query.eq('id', recordId).eq('trainer_id', canManageParticipants ? current.trainer_id : trainerId)
@@ -509,7 +509,7 @@ export async function duplicateActivity(
     return
   }
 
-  const { error } = await supabase.from('trainer_projects').insert({
+  const { error } = await api.from('trainer_projects').insert({
     trainer_id: trainerId,
     ...payload,
     event_group_id: null,
@@ -546,7 +546,7 @@ export async function updateActivitySchedule(
   }
 
   if (record.event_group_id && !canManageGroup) {
-    const { error } = await supabase
+    const { error } = await api
       .from('trainer_projects')
       .update(patch)
       .eq('id', record.id)
@@ -554,7 +554,7 @@ export async function updateActivitySchedule(
     if (error) throw error
     return
   }
-  let query = supabase.from('trainer_projects').update(patch)
+  let query = api.from('trainer_projects').update(patch)
   query = record.event_group_id
     ? query.eq('event_group_id', record.event_group_id)
     : query.eq('id', record.id).eq('trainer_id', trainerId)

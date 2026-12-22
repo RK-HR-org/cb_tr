@@ -5,7 +5,7 @@ import { closeAuthPool } from './db/auth-pool.mjs'
 import { closePool } from './db/pool.mjs'
 
 const runtimeConfig = loadRuntimeConfig()
-const app = createApp()
+const app = createApp({ runtimeConfig })
 const server = createServer(app)
 
 let shuttingDown = false

@@ -4,7 +4,6 @@ import { cwd, exit } from 'node:process'
 
 const projectRoot = cwd()
 const sourceRoot = join(projectRoot, 'src')
-const uiLayers = ['views', 'pages', 'components', 'features', 'layouts', 'stores', 'widgets']
 const sourceExtensions = new Set(['.ts', '.tsx', '.vue'])
 const violations = []
 
@@ -17,26 +16,16 @@ function visit(directory) {
     }
     if (!sourceExtensions.has(extname(path))) continue
     const source = readFileSync(path, 'utf8')
-    if (
-      /from\s+['"][^'"]*supabase[^'"]*['"]/.test(source)
-      || /\bsupabase\s*\.\s*from\s*\(/.test(source)
-    ) {
+    if (/['"]@supabase\/supabase-js['"]/.test(source) || /\bcreateClient\s*\(/.test(source) || /\bsupabase\s*\.\s*(from|rpc|auth)\s*\(/.test(source)) {
       violations.push(relative(projectRoot, path))
     }
   }
 }
 
-for (const layer of uiLayers) {
-  const directory = join(sourceRoot, layer)
-  try {
-    visit(directory)
-  } catch (error) {
-    if (error?.code !== 'ENOENT') throw error
-  }
-}
+visit(sourceRoot)
 
 if (violations.length) {
-  console.error('UI/model layers must use entity APIs instead of Supabase directly:')
+  console.error('Frontend source must use the HTTP API instead of Supabase directly:')
   for (const file of violations) console.error(`- ${file}`)
   exit(1)
 }

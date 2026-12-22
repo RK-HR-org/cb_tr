@@ -1,4 +1,4 @@
-import { supabase } from '../../../shared/api/supabase'
+import { api } from '../../../shared/api/http-client'
 import { cached, invalidateCache } from '../../../shared/lib/cache'
 import type {
   ProductionCalendarDay,
@@ -21,7 +21,7 @@ function calendarError(error: unknown) {
 
 export async function listProductionCalendarDays(): Promise<ProductionCalendarDay[]> {
   return cached('production-calendar-days', async () => {
-    const { data, error } = await supabase
+    const { data, error } = await api
       .from('production_calendar_days')
       .select('id, event_date, day_type, name, created_at, updated_at')
       .order('event_date')
@@ -35,13 +35,13 @@ export async function saveProductionCalendarDay(
   id?: number | null,
 ): Promise<ProductionCalendarDay> {
   const result = id
-    ? await supabase
+    ? await api
         .from('production_calendar_days')
         .update({ ...payload, updated_at: new Date().toISOString() })
         .eq('id', id)
         .select('id, event_date, day_type, name, created_at, updated_at')
         .single()
-    : await supabase
+    : await api
         .from('production_calendar_days')
         .insert(payload)
         .select('id, event_date, day_type, name, created_at, updated_at')
@@ -52,7 +52,7 @@ export async function saveProductionCalendarDay(
 }
 
 export async function deleteProductionCalendarDay(id: number): Promise<void> {
-  const { error } = await supabase
+  const { error } = await api
     .from('production_calendar_days')
     .delete()
     .eq('id', id)
@@ -61,7 +61,7 @@ export async function deleteProductionCalendarDay(id: number): Promise<void> {
 }
 
 export async function getWorkNormSetting(year: number): Promise<WorkNormSetting | null> {
-  const { data, error } = await supabase
+  const { data, error } = await api
     .from('work_norm_settings')
     .select('year, training_days_per_trainer_week, created_at, updated_at')
     .eq('year', year)
@@ -79,7 +79,7 @@ export async function saveWorkNormSetting(
   year: number,
   trainingDaysPerTrainerWeek: number,
 ): Promise<WorkNormSetting> {
-  const { data, error } = await supabase
+  const { data, error } = await api
     .from('work_norm_settings')
     .upsert({
       year,
@@ -100,8 +100,8 @@ export async function getWorkNormCounters(): Promise<{
   applicationProgramCount: number
 }> {
   const [trainerResult, projectResult] = await Promise.all([
-    supabase.from('trainers').select('id', { count: 'exact', head: true }),
-    supabase
+    api.from('trainers').select('id', { count: 'exact', head: true }),
+    api
       .from('project_names')
       .select('id', { count: 'exact', head: true })
       .eq('is_in_application_campaign', true)
