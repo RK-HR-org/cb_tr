@@ -10,6 +10,7 @@
     "check:architecture": "node scripts/check-architecture.mjs",
     "check": "npm run check:architecture && npm run build",
     "db:check": "node server/scripts/check-db.mjs",
+    "db:check-auth": "node server/scripts/check-auth-db.mjs",
     "db:check-rls": "node server/scripts/check-rls.mjs",
     "preview": "vite preview",
     "start:api": "node server/index.mjs",

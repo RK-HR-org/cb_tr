@@ -209,14 +209,17 @@ async function runScenario(name, operation) {
 }
 
 async function run() {
-  const databaseConfig = loadDatabaseConfig()
-  const sequentialPool = createPool({ ...databaseConfig, max: 1 })
-  const parallelPool = createPool({
-    ...databaseConfig,
-    max: Math.max(databaseConfig.max, 4),
-  })
+  let sequentialPool
+  let parallelPool
+  let fatalError
 
   try {
+    const databaseConfig = loadDatabaseConfig()
+    sequentialPool = createPool({ ...databaseConfig, max: 1 })
+    parallelPool = createPool({
+      ...databaseConfig,
+      max: Math.max(databaseConfig.max, 4),
+    })
     await runScenario('1. No context returns empty auth values', async () => {
       await checkNoContext(sequentialPool)
       return 'auth_role empty and auth_trainer_id null'
@@ -303,19 +306,29 @@ async function run() {
       })
       return `${new Set(results.map((result) => result.backend_pid)).size} backend connections isolated`
     })
+  } catch (error) {
+    fatalError = error
   } finally {
-    await Promise.allSettled([sequentialPool.end(), parallelPool.end()])
-  }
+    await Promise.allSettled([
+      sequentialPool?.end(),
+      parallelPool?.end(),
+    ])
 
-  for (const scenario of scenarios) {
-    console.log(`[${scenario.status}] ${scenario.name}${scenario.details ? ` — ${scenario.details}` : ''}`)
-  }
+    for (const scenario of scenarios) {
+      console.log(`[${scenario.status}] ${scenario.name}${scenario.details ? ` — ${scenario.details}` : ''}`)
+    }
 
-  const failed = scenarios.filter((scenario) => scenario.status === 'FAIL')
-  if (failed.length > 0) process.exitCode = 1
+    if (fatalError) {
+      console.error(`[FAIL] RLS diagnostic initialization${fatalError?.code ? ` — database error ${fatalError.code}` : ''}`)
+      process.exitCode = 1
+    }
+
+    const failed = scenarios.filter((scenario) => scenario.status === 'FAIL')
+    if (failed.length > 0) process.exitCode = 1
+  }
 }
 
-run().catch((error) => {
-  console.error(`[FAIL] RLS diagnostic initialization${error?.code ? ` — database error ${error.code}` : ''}`)
+run().catch(() => {
+  console.error('[FAIL] RLS diagnostic initialization — INITIALIZATION_FAILED')
   process.exitCode = 1
 })

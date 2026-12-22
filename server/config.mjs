@@ -63,6 +63,34 @@ export const config = Object.freeze({
   nodeEnv: process.env.NODE_ENV || 'development',
 })
 
+export function loadRuntimeConfig({ loadEnv = true } = {}) {
+  if (loadEnv) loadServerEnv()
+
+  const runtimeConfig = Object.freeze({
+    port: parsePort(process.env.PORT),
+    host: process.env.HOST || DEFAULT_HOST,
+    nodeEnv: process.env.NODE_ENV || 'development',
+    authLoginEnabled: parseBoolean(
+      process.env.AUTH_LOGIN_ENABLED,
+      'AUTH_LOGIN_ENABLED',
+      false,
+    ),
+  })
+
+  if (runtimeConfig.nodeEnv === 'production' && runtimeConfig.authLoginEnabled) {
+    throw new Error('AUTH_LOGIN_ENABLED must be false in production at this stage')
+  }
+  if (
+    runtimeConfig.authLoginEnabled &&
+    runtimeConfig.host !== '127.0.0.1' &&
+    runtimeConfig.host !== '::1'
+  ) {
+    throw new Error('AUTH_LOGIN_ENABLED requires HOST to be a loopback address')
+  }
+
+  return runtimeConfig
+}
+
 export function loadDatabaseConfig({ loadEnv = true } = {}) {
   if (loadEnv) loadServerEnv()
 
@@ -113,5 +141,28 @@ export function loadDatabaseConfig({ loadEnv = true } = {}) {
       'DB_STATEMENT_TIMEOUT_MS',
       { defaultValue: DEFAULT_DB_STATEMENT_TIMEOUT_MS },
     ),
+  })
+}
+
+export function loadAuthDatabaseConfig({ loadEnv = true } = {}) {
+  if (loadEnv) loadServerEnv()
+
+  const databaseConfig = loadDatabaseConfig({ loadEnv: false })
+  if (!databaseConfig.ssl) {
+    throw new Error('DB_SSL must be true for the auth pool')
+  }
+  const authUser = process.env.AUTH_DB_USER || 'planner_auth'
+  const authPassword = process.env.AUTH_DB_PASSWORD
+  if (authUser !== 'planner_auth') throw new Error('AUTH_DB_USER must be planner_auth')
+  if (!authPassword) throw new Error('AUTH_DB_PASSWORD is required')
+
+  return Object.freeze({
+    ...databaseConfig,
+    user: authUser,
+    password: authPassword,
+    max: parseInteger(process.env.AUTH_DB_POOL_MAX, 'AUTH_DB_POOL_MAX', {
+      min: 1,
+      defaultValue: 2,
+    }),
   })
 }

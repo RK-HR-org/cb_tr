@@ -1,9 +1,16 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 import { loadDatabaseConfig } from '../config.mjs'
 import { createPool } from '../db/pool.mjs'
 import { validateUserContext, withUserTransaction } from '../db/transaction.mjs'
 import { integerEquals } from '../db/diagnostic-values.mjs'
+import { isCanonicalUuid } from '../utils/uuid.mjs'
+import {
+  normalizeIsAdminFunctionCheck,
+  validatePlannerApiDiagnostics,
+  validatePlannerAuthDiagnostics,
+} from '../db/privilege-policy.mjs'
 
 function withEnvironment(values, callback) {
   const previous = new Map()
@@ -98,6 +105,193 @@ describe('PostgreSQL bigint diagnostics', () => {
     assert.equal(integerEquals('9007199254740993', '9007199254740993'), true)
     assert.equal(integerEquals('9007199254740993', 9007199254740993), false)
     assert.equal(integerEquals('11', 10), false)
+  })
+})
+
+describe('PostgreSQL UUID validation', () => {
+  it('accepts canonical UUIDs regardless of version and variant bits', () => {
+    assert.equal(isCanonicalUuid('123e4567-e89b-12d3-a456-426614174000'), true)
+    assert.equal(isCanonicalUuid('018f22c4-7b3a-7abc-8def-0123456789ab'), true)
+    assert.equal(isCanonicalUuid('ffffffff-ffff-fabc-0123-ffffffffffff'), true)
+  })
+
+  it('rejects non-canonical or non-string UUID identifiers', () => {
+    assert.equal(isCanonicalUuid('123e4567e89b12d3a456426614174000'), false)
+    assert.equal(isCanonicalUuid('123e4567-e89b-12d3-a456-42661417400'), false)
+    assert.equal(isCanonicalUuid('123e4567-e89b-12d3-a456-426614174000-extra'), false)
+    assert.equal(isCanonicalUuid('not-a-uuid'), false)
+    assert.equal(isCanonicalUuid(null), false)
+    assert.equal(isCanonicalUuid(123), false)
+  })
+})
+
+describe('PostgreSQL privilege diagnostics', () => {
+  it('maps PostgreSQL boolean aliases without string coercion', () => {
+    assert.deepEqual(
+      normalizeIsAdminFunctionCheck({
+        function_exists: true,
+        function_signature: 'public.is_admin()',
+        can_execute: true,
+      }),
+      {
+        isAdminFunctionExists: true,
+        isAdminFunctionSignature: 'public.is_admin()',
+        canExecuteIsAdmin: true,
+      },
+    )
+    assert.deepEqual(
+      normalizeIsAdminFunctionCheck({
+        function_exists: null,
+        function_signature: null,
+        can_execute: null,
+      }),
+      {
+        isAdminFunctionExists: false,
+        isAdminFunctionSignature: null,
+        canExecuteIsAdmin: false,
+      },
+    )
+  })
+
+  it('uses the allowed auth function OID and keeps named arguments diagnostic-only', () => {
+    const source = readFileSync(
+      new URL('../scripts/check-auth-db.mjs', import.meta.url),
+      'utf8',
+    )
+    assert.match(source, /p\.oid IS DISTINCT FROM[\s\S]*to_regprocedure\('auth\.verify_credentials\(text,text\)'\)/)
+    assert.match(source, /pg_get_function_identity_arguments\(p\.oid\) AS arguments/)
+    assert.doesNotMatch(source, /pg_get_function_identity_arguments\(p\.oid\)\s*===\s*['"]text, text['"] /)
+
+    const actualPostgresRow = {
+      oid: 123,
+      arguments: 'p_email text, p_password text',
+    }
+    assert.equal(actualPostgresRow.arguments.includes('p_email text'), true)
+  })
+
+  it('accepts the expected planner_api privilege profile', () => {
+    assert.doesNotThrow(() => validatePlannerApiDiagnostics({
+      currentUserMatchesSession: true,
+      ssl: true,
+      superuser: false,
+      bypassRls: false,
+      authUsersSelect: false,
+      authUsersInsert: false,
+      authUsersUpdate: false,
+      authUsersDelete: false,
+      authUsersTruncate: false,
+      authUsersColumnPrivileges: false,
+      canExecuteVerify: false,
+      isAdminFunctionExists: true,
+      isAdminFunctionSignature: 'public.is_admin()',
+      canExecuteIsAdmin: true,
+      publicCreate: false,
+      authCreate: false,
+      unexpectedDefaultPrivileges: false,
+    }))
+  })
+
+  it('rejects every forbidden planner_api privilege condition', () => {
+    const base = {
+      currentUserMatchesSession: true,
+      ssl: true,
+      superuser: false,
+      bypassRls: false,
+      authUsersSelect: false,
+      authUsersInsert: false,
+      authUsersUpdate: false,
+      authUsersDelete: false,
+      authUsersTruncate: false,
+      authUsersColumnPrivileges: false,
+      canExecuteVerify: false,
+      isAdminFunctionExists: true,
+      isAdminFunctionSignature: 'public.is_admin()',
+      canExecuteIsAdmin: true,
+      publicCreate: false,
+      authCreate: false,
+      unexpectedDefaultPrivileges: false,
+    }
+    const cases = [
+      ['currentUserMatchesSession', 'API_IDENTITY_MISMATCH'],
+      ['ssl', 'API_SSL_REQUIRED'],
+      ['superuser', 'API_SUPERUSER_FORBIDDEN'],
+      ['bypassRls', 'API_BYPASSRLS_FORBIDDEN'],
+      ['authUsersSelect', 'API_AUTH_USERS_SELECT_FORBIDDEN'],
+      ['authUsersInsert', 'API_AUTH_USERS_INSERT_FORBIDDEN'],
+      ['authUsersUpdate', 'API_AUTH_USERS_UPDATE_FORBIDDEN'],
+      ['authUsersDelete', 'API_AUTH_USERS_DELETE_FORBIDDEN'],
+      ['authUsersTruncate', 'API_AUTH_USERS_TRUNCATE_FORBIDDEN'],
+      ['authUsersColumnPrivileges', 'API_AUTH_USERS_COLUMN_PRIVILEGES_FORBIDDEN'],
+      ['canExecuteVerify', 'API_VERIFY_EXECUTE_FORBIDDEN'],
+      ['isAdminFunctionExists', 'API_IS_ADMIN_FUNCTION_MISSING'],
+      ['canExecuteIsAdmin', 'API_IS_ADMIN_EXECUTE_REQUIRED'],
+      ['publicCreate', 'API_PUBLIC_CREATE_FORBIDDEN'],
+      ['authCreate', 'API_AUTH_CREATE_FORBIDDEN'],
+      ['unexpectedDefaultPrivileges', 'API_DEFAULT_PRIVILEGES_UNEXPECTED'],
+    ]
+    for (const [field, code] of cases) {
+      assert.throws(
+        () => validatePlannerApiDiagnostics({
+          ...base,
+          [field]: ['currentUserMatchesSession', 'ssl', 'isAdminFunctionExists', 'canExecuteIsAdmin'].includes(field) ? false : true,
+        }),
+        { code },
+      )
+    }
+  })
+
+  it('accepts and rejects the expected planner_auth privilege profile', () => {
+    const base = {
+      currentUserMatchesSession: true,
+      ssl: true,
+      superuser: false,
+      bypassRls: false,
+      authUsersSelect: false,
+      authUsersInsert: false,
+      authUsersUpdate: false,
+      authUsersDelete: false,
+      authUsersTruncate: false,
+      authUsersColumnPrivileges: false,
+      applicationTablePrivileges: false,
+      canExecuteVerify: true,
+      unexpectedApplicationFunctionExecute: false,
+      unexpectedApplicationFunctions: [],
+      publicCreate: false,
+      authCreate: false,
+      unexpectedDefaultPrivileges: false,
+    }
+    assert.doesNotThrow(() => validatePlannerAuthDiagnostics(base))
+
+    const cases = [
+      ['currentUserMatchesSession', 'AUTH_IDENTITY_MISMATCH'],
+      ['ssl', 'AUTH_SSL_REQUIRED'],
+      ['superuser', 'AUTH_SUPERUSER_FORBIDDEN'],
+      ['bypassRls', 'AUTH_BYPASSRLS_FORBIDDEN'],
+      ['authUsersSelect', 'AUTH_USERS_SELECT_FORBIDDEN'],
+      ['authUsersInsert', 'AUTH_USERS_INSERT_FORBIDDEN'],
+      ['authUsersUpdate', 'AUTH_USERS_UPDATE_FORBIDDEN'],
+      ['authUsersDelete', 'AUTH_USERS_DELETE_FORBIDDEN'],
+      ['authUsersTruncate', 'AUTH_USERS_TRUNCATE_FORBIDDEN'],
+      ['authUsersColumnPrivileges', 'AUTH_USERS_COLUMN_PRIVILEGES_FORBIDDEN'],
+      ['applicationTablePrivileges', 'AUTH_APPLICATION_TABLE_PRIVILEGES_FORBIDDEN'],
+      ['canExecuteVerify', 'AUTH_VERIFY_EXECUTE_REQUIRED'],
+      ['unexpectedApplicationFunctionExecute', 'AUTH_APPLICATION_EXECUTE_FORBIDDEN'],
+      ['publicCreate', 'AUTH_PUBLIC_CREATE_FORBIDDEN'],
+      ['authCreate', 'AUTH_AUTH_CREATE_FORBIDDEN'],
+      ['unexpectedDefaultPrivileges', 'AUTH_DEFAULT_PRIVILEGES_UNEXPECTED'],
+    ]
+    for (const [field, code] of cases) {
+      assert.throws(
+        () => validatePlannerAuthDiagnostics({
+          ...base,
+          [field]: ['currentUserMatchesSession', 'ssl', 'canExecuteVerify'].includes(field) ? false : true,
+          ...(field === 'unexpectedApplicationFunctionExecute'
+            ? { unexpectedApplicationFunctions: [{ schema: 'public', name: 'test_function', signature: '' }] }
+            : {}),
+        }),
+        { code },
+      )
+    }
   })
 })
 

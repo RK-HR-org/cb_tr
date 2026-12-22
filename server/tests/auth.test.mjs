@@ -1,0 +1,484 @@
+import assert from 'node:assert/strict'
+import { after, before, describe, it } from 'node:test'
+import { createApp } from '../app.mjs'
+import { createAuthPool } from '../db/auth-pool.mjs'
+import { loadAuthDatabaseConfig, loadRuntimeConfig } from '../config.mjs'
+import {
+  CredentialsInputError,
+  logAuthDiagnostic,
+  verifyCredentials,
+} from '../auth/credentials.mjs'
+
+const ADMIN_UUID = '123e4567-e89b-12d3-a456-426614174000'
+const TRAINER_UUID = '123e4567-e89b-12d3-a456-426614174001'
+
+function withEnvironment(values, callback) {
+  const previous = new Map()
+  for (const [key, value] of Object.entries(values)) {
+    previous.set(key, process.env[key])
+    if (value === undefined) delete process.env[key]
+    else process.env[key] = value
+  }
+
+  try {
+    return callback()
+  } finally {
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  }
+}
+
+const databaseEnvironment = {
+  DB_HOST: 'db.example.test',
+  DB_PORT: '5432',
+  DB_NAME: 'planner_test',
+  DB_USER: 'planner_api',
+  DB_PASSWORD: 'business-password',
+  DB_SSL: 'true',
+  DB_SSL_CA: 'test-ca',
+  DB_SSL_CA_PATH: '',
+  AUTH_DB_PASSWORD: 'auth-password',
+  AUTH_DB_USER: 'planner_auth',
+  AUTH_DB_POOL_MAX: '2',
+}
+
+function fakeAuthPool(rows, { error } = {}) {
+  const calls = []
+  return {
+    calls,
+    query: async (text, values) => {
+      calls.push({ text, values })
+      if (error) throw error
+      return { rows }
+    },
+  }
+}
+
+async function startTestServer(options) {
+  const server = createApp(options).listen(0, '127.0.0.1')
+  await new Promise((resolve, reject) => {
+    server.once('listening', resolve)
+    server.once('error', reject)
+  })
+  const address = server.address()
+  return {
+    server,
+    url: `http://127.0.0.1:${address.port}`,
+  }
+}
+
+async function stopTestServer(server) {
+  await new Promise((resolve, reject) => {
+    server.close((error) => (error ? reject(error) : resolve()))
+  })
+}
+
+describe('Auth configuration and pool', () => {
+  it('uses planner_auth and a separate pool size', () => {
+    const authConfig = withEnvironment(databaseEnvironment, () => (
+      loadAuthDatabaseConfig({ loadEnv: false })
+    ))
+    assert.equal(authConfig.user, 'planner_auth')
+    assert.equal(authConfig.password, 'auth-password')
+    assert.equal(authConfig.max, 2)
+    assert.equal(authConfig.host, 'db.example.test')
+    assert.throws(
+      () => withEnvironment(
+        { ...databaseEnvironment, AUTH_DB_USER: 'planner_api' },
+        () => loadAuthDatabaseConfig({ loadEnv: false }),
+      ),
+      /AUTH_DB_USER must be planner_auth/,
+    )
+  })
+
+  it('configures the auth pool with SSL verification', () => {
+    let receivedConfig
+    class FakePool {
+      constructor(poolConfig) {
+        receivedConfig = poolConfig
+      }
+
+      on() {}
+    }
+
+    createAuthPool({
+      host: 'db.example.test',
+      port: 5432,
+      database: 'planner_test',
+      user: 'planner_auth',
+      password: 'auth-password',
+      ssl: true,
+      sslCa: 'test-ca',
+      sslCaPath: '',
+      max: 2,
+      idleTimeoutMillis: 30000,
+      connectionTimeoutMillis: 10000,
+      statementTimeoutMillis: 30000,
+    }, { PoolClass: FakePool })
+
+    assert.equal(receivedConfig.user, 'planner_auth')
+    assert.deepEqual(receivedConfig.ssl, {
+      ca: 'test-ca',
+      rejectUnauthorized: true,
+    })
+  })
+
+  it('rejects enabling the transitional route in production', () => {
+    assert.throws(
+      () => withEnvironment(
+        { NODE_ENV: 'production', AUTH_LOGIN_ENABLED: 'true' },
+        () => loadRuntimeConfig({ loadEnv: false }),
+      ),
+      /AUTH_LOGIN_ENABLED must be false in production/,
+    )
+  })
+
+  it('allows the transitional route only on loopback hosts', () => {
+    for (const host of ['127.0.0.1', '::1']) {
+      const runtime = withEnvironment(
+        { NODE_ENV: 'development', AUTH_LOGIN_ENABLED: 'true', HOST: host },
+        () => loadRuntimeConfig({ loadEnv: false }),
+      )
+      assert.equal(runtime.host, host)
+    }
+
+    for (const host of ['0.0.0.0', '::', '192.0.2.10', 'localhost']) {
+      assert.throws(
+        () => withEnvironment(
+          { NODE_ENV: 'development', AUTH_LOGIN_ENABLED: 'true', HOST: host },
+          () => loadRuntimeConfig({ loadEnv: false }),
+        ),
+        /loopback address/,
+      )
+    }
+  })
+
+  it('requires SSL for the auth pool', () => {
+    assert.throws(
+      () => withEnvironment(
+        { ...databaseEnvironment, DB_SSL: 'false' },
+        () => loadAuthDatabaseConfig({ loadEnv: false }),
+      ),
+      /DB_SSL must be true for the auth pool/,
+    )
+  })
+})
+
+describe('Credentials verification service', () => {
+  it('returns an administrator profile', async () => {
+    const pool = fakeAuthPool([{
+      user_id: ADMIN_UUID,
+      email: 'admin@cb-tr.local',
+      app_role: 'admin',
+      trainer_id: null,
+    }])
+    const result = await verifyCredentials(' Admin ', 'password1', { pool })
+
+    assert.deepEqual(result, {
+      userId: ADMIN_UUID,
+      email: 'admin@cb-tr.local',
+      role: 'admin',
+      trainerId: null,
+    })
+    assert.match(pool.calls[0].text, /FROM auth\.verify_credentials\(\$1::text, \$2::text\)/)
+    assert.deepEqual(pool.calls[0].values, ['admin@cb-tr.local', 'password1'])
+  })
+
+  it('returns a trainer profile and converts bigint string locally', async () => {
+    const pool = fakeAuthPool([{
+      user_id: TRAINER_UUID,
+      email: 'trainer@cb-tr.local',
+      app_role: 'trainer',
+      trainer_id: '10',
+    }])
+    const result = await verifyCredentials('trainer', 'password1', { pool })
+
+    assert.equal(result.role, 'trainer')
+    assert.equal(result.trainerId, 10)
+    assert.equal(typeof result.trainerId, 'number')
+  })
+
+  it('accepts a PostgreSQL UUID v7 string returned by pg', async () => {
+    const pool = fakeAuthPool([{
+      user_id: '018f22c4-7b3a-7abc-8def-0123456789ab',
+      email: 'trainer@cb-tr.local',
+      app_role: 'trainer',
+      trainer_id: '10',
+    }])
+    const result = await verifyCredentials('trainer', 'password1', { pool })
+
+    assert.equal(result.role, 'trainer')
+    assert.equal(result.trainerId, 10)
+  })
+
+  it('accepts canonical UUIDs without interpreting version or variant bits', async () => {
+    for (const userId of [
+      '123e4567-e89b-12d3-a456-426614174000',
+      '018f22c4-7b3a-7abc-8def-0123456789ab',
+      'ffffffff-ffff-fabc-0123-ffffffffffff',
+    ]) {
+      const pool = fakeAuthPool([{
+        user_id: userId,
+        email: 'trainer@cb-tr.local',
+        app_role: 'trainer',
+        trainer_id: '10',
+      }])
+      const result = await verifyCredentials('trainer', 'password1', { pool })
+      assert.equal(result.userId, userId)
+    }
+  })
+
+  it('returns null for an unknown account or invalid credential values', async () => {
+    const pool = fakeAuthPool([])
+    assert.equal(await verifyCredentials('unknown', 'password1', { pool }), null)
+    assert.equal(await verifyCredentials('bad-login!', 'password1', { pool }), null)
+    assert.equal(await verifyCredentials('user', 'short', { pool }), null)
+    assert.equal(await verifyCredentials('user', '😀'.repeat(19), { pool }), null)
+    assert.equal(pool.calls.length, 1)
+  })
+
+  it('preserves password spaces, case and UTF-8 content', async () => {
+    const pool = fakeAuthPool([])
+    const password = '  Пароль  '
+    await verifyCredentials('user', password, { pool })
+    assert.equal(pool.calls[0].values[1], password)
+  })
+
+  it('rejects non-string input before SQL', async () => {
+    const pool = fakeAuthPool([])
+    await assert.rejects(
+      verifyCredentials(null, 'password1', { pool }),
+      CredentialsInputError,
+    )
+    assert.equal(pool.calls.length, 0)
+  })
+
+  it('does not mask database errors or malformed result structures', async () => {
+    const databaseError = Object.assign(new Error('database failure'), { code: '42501' })
+    await assert.rejects(
+      verifyCredentials('user', 'password1', { pool: fakeAuthPool([], { error: databaseError }) }),
+      (error) => error === databaseError,
+    )
+    await assert.rejects(
+      verifyCredentials('user', 'password1', { pool: fakeAuthPool([
+        { user_id: ADMIN_UUID, email: 'a@cb-tr.local', app_role: 'admin', trainer_id: null },
+        { user_id: ADMIN_UUID, email: 'a@cb-tr.local', app_role: 'admin', trainer_id: null },
+      ]) }),
+      /Invalid authentication result/,
+    )
+    await assert.rejects(
+      verifyCredentials('user', 'password1', { pool: fakeAuthPool([
+        { user_id: TRAINER_UUID, email: 't@cb-tr.local', app_role: 'trainer', trainer_id: 'not-an-integer' },
+      ]) }),
+      /Invalid authentication result/,
+    )
+  })
+
+  it('assigns a distinct diagnostic code to each invalid result contract', async () => {
+    const cases = [
+      ['missing rows array', {}, 'INVALID_RESULT_STRUCTURE'],
+      ['multiple rows', { rows: [{}, {}] }, 'INVALID_RESULT_ROW_COUNT'],
+      ['non-object row', { rows: [null] }, 'INVALID_RESULT_STRUCTURE'],
+      ['invalid user id', { rows: [{ email: 'x', app_role: 'admin', trainer_id: null }] }, 'INVALID_USER_ID'],
+      ['invalid email', { rows: [{ user_id: ADMIN_UUID, email: null, app_role: 'admin', trainer_id: null }] }, 'INVALID_EMAIL'],
+      ['invalid role', { rows: [{ user_id: ADMIN_UUID, email: 'x', app_role: null, trainer_id: null }] }, 'INVALID_APP_ROLE'],
+      ['admin trainer id must be null', { rows: [{ user_id: ADMIN_UUID, email: 'x', app_role: 'admin', trainer_id: '10' }] }, 'INVALID_ADMIN_TRAINER_ID'],
+      ['invalid trainer id', { rows: [{ user_id: TRAINER_UUID, email: 'x', app_role: 'trainer', trainer_id: null }] }, 'INVALID_TRAINER_ID'],
+    ]
+
+    for (const [name, result, expectedCode] of cases) {
+      await assert.rejects(
+        verifyCredentials('user', 'password1', { pool: { query: async () => result } }),
+        (error) => {
+          assert.equal(error.diagnosticCode, expectedCode, name)
+          return true
+        },
+      )
+    }
+  })
+
+  it('logs only a safe stage, code and SQLSTATE in development', () => {
+    const previousEnv = process.env.NODE_ENV
+    const previousError = console.error
+    const messages = []
+    process.env.NODE_ENV = 'development'
+    console.error = (message) => messages.push(message)
+
+    try {
+      logAuthDiagnostic('sql-execution', 'VERIFY_CREDENTIALS_FAILED', {
+        code: '42501',
+        message: 'secret database detail',
+        detail: 'private detail',
+      })
+      assert.equal(messages.length, 1)
+      assert.match(messages[0], /sql-execution/)
+      assert.match(messages[0], /VERIFY_CREDENTIALS_FAILED/)
+      assert.match(messages[0], /42501/)
+      assert.doesNotMatch(messages[0], /secret|private|message|detail|stack|password/i)
+    } finally {
+      console.error = previousError
+      if (previousEnv === undefined) delete process.env.NODE_ENV
+      else process.env.NODE_ENV = previousEnv
+    }
+  })
+
+  it('logs result shape metadata without exposing row values', async () => {
+    const previousEnv = process.env.NODE_ENV
+    const previousError = console.error
+    const messages = []
+    process.env.NODE_ENV = 'development'
+    console.error = (message) => messages.push(message)
+
+    try {
+      await assert.rejects(
+        verifyCredentials('user', 'password1', {
+          pool: fakeAuthPool([{ user_id: 'not-a-uuid', email: 'secret@example.test', app_role: 'admin', trainer_id: null }]),
+        }),
+      )
+      assert.equal(messages.length, 1)
+      assert.match(messages[0], /INVALID_USER_ID/)
+      assert.match(messages[0], /"rowCount":1/)
+      assert.match(messages[0], /"present":true/)
+      assert.match(messages[0], /"type":"string"/)
+      assert.match(messages[0], /"isNull":true/)
+      assert.doesNotMatch(messages[0], /secret@example|123e4567|admin@|password/i)
+    } finally {
+      console.error = previousError
+      if (previousEnv === undefined) delete process.env.NODE_ENV
+      else process.env.NODE_ENV = previousEnv
+    }
+  })
+})
+
+describe('Auth login route', () => {
+  let server
+  let url
+
+  after(async () => {
+    if (server) await stopTestServer(server)
+  })
+
+  it('returns 200 without exposing a profile or session', async () => {
+    ({ server, url } = await startTestServer({
+      isEnabled: () => true,
+      verify: async () => ({
+        userId: ADMIN_UUID,
+        email: 'admin@cb-tr.local',
+        role: 'admin',
+        trainerId: null,
+      }),
+    }))
+    const response = await fetch(`${url}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ login: 'admin', password: 'password1' }),
+    })
+    const body = await response.json()
+
+    assert.equal(response.status, 200)
+    assert.deepEqual(body, { status: 'credentials_verified' })
+    await stopTestServer(server)
+    server = null
+  })
+
+  it('returns one generic 401 for invalid credentials', async () => {
+    ({ server, url } = await startTestServer({
+      isEnabled: () => true,
+      verify: async () => null,
+    }))
+    const response = await fetch(`${url}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ login: 'unknown', password: 'password1' }),
+    })
+    const body = await response.json()
+
+    assert.equal(response.status, 401)
+    assert.deepEqual(body.error, {
+      code: 'INVALID_CREDENTIALS',
+      message: 'Invalid login or password',
+    })
+    await stopTestServer(server)
+    server = null
+  })
+
+  it('returns 400 for malformed requests', async () => {
+    ({ server, url } = await startTestServer({
+      isEnabled: () => true,
+      verify: async () => ({ role: 'admin' }),
+    }))
+    const response = await fetch(`${url}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ login: '', password: '' }),
+    })
+
+    assert.equal(response.status, 400)
+    await stopTestServer(server)
+    server = null
+  })
+
+  it('returns 400 for invalid JSON without exposing parser details', async () => {
+    ({ server, url } = await startTestServer({
+      isEnabled: () => true,
+      verify: async () => ({ role: 'admin' }),
+    }))
+    const response = await fetch(`${url}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{"login":',
+    })
+    const body = await response.json()
+
+    assert.equal(response.status, 400)
+    assert.equal(body.error.message, 'Request error')
+    await stopTestServer(server)
+    server = null
+  })
+
+  it('does not call the verifier while the route is disabled', async () => {
+    let called = false
+    const started = await startTestServer({
+      isEnabled: () => false,
+      verify: async () => {
+        called = true
+        return null
+      },
+    })
+    server = started.server
+    url = started.url
+    const response = await fetch(`${url}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ login: 'admin', password: 'password1' }),
+    })
+
+    assert.equal(response.status, 404)
+    assert.equal(called, false)
+    await stopTestServer(server)
+    server = null
+  })
+
+  it('returns a safe 500 for an internal verifier error', async () => {
+    ({ server, url } = await startTestServer({
+      isEnabled: () => true,
+      verify: async () => {
+        throw new Error('sensitive database details')
+      },
+    }))
+    const response = await fetch(`${url}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ login: 'admin', password: 'password1' }),
+    })
+    const body = await response.json()
+
+    assert.equal(response.status, 500)
+    assert.equal(body.error.message, 'Internal server error')
+    assert.doesNotMatch(JSON.stringify(body), /sensitive database details|stack|password/i)
+    await stopTestServer(server)
+    server = null
+  })
+})

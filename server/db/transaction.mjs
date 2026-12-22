@@ -1,6 +1,5 @@
 import { getPool } from './pool.mjs'
-
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+import { isCanonicalUuid } from '../utils/uuid.mjs'
 
 function validateUserContext(userContext) {
   if (!userContext || typeof userContext !== 'object') {
@@ -12,7 +11,7 @@ function validateUserContext(userContext) {
     throw new Error('User context contains unsupported claims')
   }
 
-  if (typeof userContext.sub !== 'string' || !UUID_PATTERN.test(userContext.sub)) {
+  if (!isCanonicalUuid(userContext.sub)) {
     throw new Error('User context sub must be a valid UUID')
   }
 

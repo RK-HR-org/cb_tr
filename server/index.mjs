@@ -1,8 +1,10 @@
 import { createServer } from 'node:http'
 import { createApp } from './app.mjs'
-import { config } from './config.mjs'
+import { loadRuntimeConfig } from './config.mjs'
+import { closeAuthPool } from './db/auth-pool.mjs'
 import { closePool } from './db/pool.mjs'
 
+const runtimeConfig = loadRuntimeConfig()
 const app = createApp()
 const server = createServer(app)
 
@@ -18,9 +20,11 @@ function shutdown(signal) {
       process.exitCode = 1
     }
 
-    try {
-      await closePool()
-    } catch {
+    const closeResults = await Promise.allSettled([
+      closePool(),
+      closeAuthPool(),
+    ])
+    if (closeResults.some((result) => result.status === 'rejected')) {
       console.error('Failed to close PostgreSQL pool')
       process.exitCode = 1
     }
@@ -37,6 +41,6 @@ server.on('error', (error) => {
   process.exitCode = 1
 })
 
-server.listen(config.port, config.host, () => {
-  console.log(`Planner API listening on http://${config.host}:${config.port}`)
+server.listen(runtimeConfig.port, runtimeConfig.host, () => {
+  console.log(`Planner API listening on http://${runtimeConfig.host}:${runtimeConfig.port}`)
 })

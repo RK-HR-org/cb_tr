@@ -10,8 +10,9 @@ export function notFoundApi(request, response) {
 export function errorHandler(error, _request, response, _next) {
   if (response.headersSent) return
 
-  const status = Number.isInteger(error?.statusCode) && error.statusCode >= 400
-    ? error.statusCode
+  const candidateStatus = error?.statusCode ?? error?.status
+  const status = Number.isInteger(candidateStatus) && candidateStatus >= 400
+    ? candidateStatus
     : 500
 
   response.status(status).json({
