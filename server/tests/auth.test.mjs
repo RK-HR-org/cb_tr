@@ -741,4 +741,143 @@ describe('Auth login route', () => {
     await stopTestServer(server)
     server = null
   })
+
+  it('logs out the current session and deletes the cookie', async () => {
+    let revokedToken
+    ({ server, url } = await startTestServer({
+      isEnabled: () => true,
+      revoke: async (token) => {
+        revokedToken = token
+        return true
+      },
+      getRuntimeConfig: localRuntime,
+    }))
+    const response = await fetch(`${url}/api/auth/logout`, {
+      method: 'POST',
+      headers: { cookie: `planner_session=${SESSION_TOKEN}` },
+    })
+    const body = await response.json()
+    const deletedCookie = response.headers.get('set-cookie')
+
+    assert.equal(response.status, 200)
+    assert.deepEqual(body, { status: 'logged_out' })
+    assert.equal(revokedToken, SESSION_TOKEN)
+    assert.match(deletedCookie, /^planner_session=/)
+    assert.match(deletedCookie, /Max-Age=0/)
+    assert.match(deletedCookie, /Expires=Thu, 01 Jan 1970 00:00:00 GMT/)
+    assert.match(deletedCookie, /HttpOnly/)
+    assert.match(deletedCookie, /SameSite=Strict/)
+    assert.match(deletedCookie, /Path=\//)
+    assert.doesNotMatch(deletedCookie, /Domain=/i)
+    assert.match(response.headers.get('cache-control'), /no-store/)
+    await stopTestServer(server)
+    server = null
+  })
+
+  it('is idempotent and deletes the cookie for absent, invalid, duplicate, unknown and revoked sessions', async () => {
+    let revokeCalls = 0
+    ;({ server, url } = await startTestServer({
+      isEnabled: () => true,
+      revoke: async () => {
+        revokeCalls += 1
+        return false
+      },
+      getRuntimeConfig: localRuntime,
+    }))
+    const cookies = [
+      undefined,
+      `planner_session=${'A'.repeat(64)}`,
+      `planner_session=${SESSION_TOKEN}; planner_session=${SESSION_TOKEN}`,
+      `planner_session=${'c'.repeat(64)}`,
+      `planner_session=${SESSION_TOKEN}`,
+    ]
+
+    for (const cookie of cookies) {
+      const response = await fetch(`${url}/api/auth/logout`, {
+        method: 'POST',
+        headers: cookie ? { cookie } : undefined,
+      })
+      const body = await response.json()
+      const deletedCookie = response.headers.get('set-cookie')
+      assert.equal(response.status, 200)
+      assert.deepEqual(body, { status: 'logged_out' })
+      assert.match(deletedCookie, /Max-Age=0/)
+      assert.match(response.headers.get('cache-control'), /no-store/)
+    }
+    assert.equal(revokeCalls, 2)
+    await stopTestServer(server)
+    server = null
+  })
+
+  it('ignores Authorization, query parameters and JSON body on logout', async () => {
+    let revokeCalls = 0
+    ;({ server, url } = await startTestServer({
+      isEnabled: () => true,
+      revoke: async () => {
+        revokeCalls += 1
+        return true
+      },
+      getRuntimeConfig: localRuntime,
+    }))
+    const response = await fetch(`${url}/api/auth/logout?token=${SESSION_TOKEN}`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${SESSION_TOKEN}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ token: SESSION_TOKEN }),
+    })
+
+    assert.equal(response.status, 200)
+    assert.equal(revokeCalls, 0)
+    assert.match(response.headers.get('set-cookie'), /Max-Age=0/)
+    await stopTestServer(server)
+    server = null
+  })
+
+  it('does not delete the cookie when PostgreSQL revoke fails', async () => {
+    ({ server, url } = await startTestServer({
+      isEnabled: () => true,
+      revoke: async () => {
+        const error = new Error('sensitive PostgreSQL details')
+        error.code = '08006'
+        throw error
+      },
+    }))
+    const response = await fetch(`${url}/api/auth/logout`, {
+      method: 'POST',
+      headers: { cookie: `planner_session=${SESSION_TOKEN}` },
+    })
+    const body = await response.json()
+
+    assert.equal(response.status, 500)
+    assert.equal(response.headers.get('set-cookie'), null)
+    assert.equal(body.error.message, 'Internal server error')
+    assert.doesNotMatch(JSON.stringify(body), /sensitive PostgreSQL details|08006|stack/i)
+    assert.match(response.headers.get('cache-control'), /no-store/)
+    await stopTestServer(server)
+    server = null
+  })
+
+  it('does not expose logout when authorization is disabled', async () => {
+    let revokeCalls = 0
+    ;({ server, url } = await startTestServer({
+      isEnabled: () => false,
+      revoke: async () => {
+        revokeCalls += 1
+        return true
+      },
+    }))
+    const response = await fetch(`${url}/api/auth/logout`, {
+      method: 'POST',
+      headers: { cookie: `planner_session=${SESSION_TOKEN}` },
+    })
+
+    assert.equal(response.status, 404)
+    assert.equal(revokeCalls, 0)
+    assert.equal(response.headers.get('set-cookie'), null)
+    assert.match(response.headers.get('cache-control'), /no-store/)
+    await stopTestServer(server)
+    server = null
+  })
 })

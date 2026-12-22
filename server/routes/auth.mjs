@@ -1,7 +1,11 @@
 import { Router } from 'express'
 import { CredentialsInputError, logAuthDiagnostic } from '../auth/credentials.mjs'
 import { createSession, revokeSession } from '../auth/sessions.mjs'
-import { setSessionCookie } from '../auth/session-cookie.mjs'
+import {
+  clearSessionCookie,
+  extractSessionToken,
+  setSessionCookie,
+} from '../auth/session-cookie.mjs'
 import { requireAuth } from '../middleware/require-auth.mjs'
 import { loadRuntimeConfig } from '../config.mjs'
 
@@ -43,6 +47,29 @@ export function createAuthRouter({
         trainerId: request.auth.trainerId,
       },
     })
+  })
+
+  router.post('/logout', async (request, response, next) => {
+    response.setHeader('Cache-Control', 'no-store')
+    if (!isEnabled()) {
+      response.status(404).json({
+        error: {
+          code: 'AUTH_LOGOUT_DISABLED',
+          message: 'Not found',
+        },
+      })
+      return
+    }
+
+    const token = extractSessionToken(request.headers.cookie)
+    try {
+      if (token) await revoke(token)
+      clearSessionCookie(response, getRuntimeConfig())
+      response.status(200).json({ status: 'logged_out' })
+    } catch (error) {
+      logAuthDiagnostic('http-response', 'LOGOUT_INTERNAL_ERROR', error)
+      next(error)
+    }
   })
 
   router.post('/login', async (request, response, next) => {

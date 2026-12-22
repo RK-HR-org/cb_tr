@@ -14,6 +14,7 @@ const results = []
 let server = null
 let authPool = null
 let createdToken = null
+const createdTokens = new Set()
 
 class HttpLoginCheckError extends Error {
   constructor(code) {
@@ -222,6 +223,7 @@ async function run() {
   await check('8. planner_session cookie is present', async () => {
     if (!sessionCookie) fail('SESSION_COOKIE_MISSING')
     createdToken = sessionCookie.token
+    createdTokens.add(createdToken)
   })
   await check('9. Cookie contains HttpOnly', async () => {
     if (!sessionCookie?.httpOnly) fail('COOKIE_HTTP_ONLY_MISSING')
@@ -330,16 +332,179 @@ async function run() {
     })
     if (response.status !== 401) fail('SESSION_REVOKED_HTTP_STATUS')
   })
+
+  async function createHttpSession() {
+    const response = await fetch(loginUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ login, password }),
+    })
+    if (response.status !== 200) fail('INDEPENDENT_LOGIN_STATUS')
+    const body = await response.json()
+    const cookie = parseSessionCookie(response.headers.get('set-cookie'))
+    if (!cookie?.token) fail('INDEPENDENT_SESSION_COOKIE_MISSING')
+    createdTokens.add(cookie.token)
+    return {
+      token: cookie.token,
+      cookieHeader: `planner_session=${cookie.token}`,
+      body,
+    }
+  }
+
+  let independentFirst
+  let independentSecond
+  await check('27. Create two independent HTTP sessions for one account', async () => {
+    independentFirst = await createHttpSession()
+    independentSecond = await createHttpSession()
+  })
+  await check('28. Both independent sessions are valid', async () => {
+    if (!await validateSession(independentFirst.token, { pool: authPool })) fail('FIRST_SESSION_INVALID')
+    if (!await validateSession(independentSecond.token, { pool: authPool })) fail('SECOND_SESSION_INVALID')
+  })
+  await check('29. Independent sessions have different tokens', async () => {
+    if (independentFirst.token === independentSecond.token) fail('INDEPENDENT_TOKENS_EQUAL')
+  })
+  await check('30. Logout of the first independent session revokes only it', async () => {
+    const response = await fetch(`${baseUrl}/api/auth/logout`, {
+      method: 'POST',
+      headers: { cookie: independentFirst?.cookieHeader || '' },
+    })
+    if (response.status !== 200) fail('FIRST_LOGOUT_STATUS')
+    if (await validateSession(independentFirst.token, { pool: authPool }) !== null) {
+      fail('FIRST_SESSION_STILL_VALID')
+    }
+  })
+  await check('31. The second independent session remains valid after the first logout', async () => {
+    if (!await validateSession(independentSecond.token, { pool: authPool })) {
+      fail('SECOND_SESSION_REVOKED_UNEXPECTEDLY')
+    }
+  })
+  await check('32. GET /api/auth/session works with the second independent cookie', async () => {
+    const response = await fetch(sessionUrl, {
+      headers: { cookie: independentSecond?.cookieHeader || '' },
+    })
+    if (response.status !== 200) fail('SECOND_SESSION_ENDPOINT_STATUS')
+  })
+  await check('33. Logout of the second session succeeds and both sessions are invalid', async () => {
+    const response = await fetch(`${baseUrl}/api/auth/logout`, {
+      method: 'POST',
+      headers: { cookie: independentSecond?.cookieHeader || '' },
+    })
+    if (response.status !== 200) fail('SECOND_LOGOUT_STATUS')
+    if (await validateSession(independentFirst.token, { pool: authPool }) !== null) {
+      fail('FIRST_SESSION_REMAINS_VALID')
+    }
+    if (await validateSession(independentSecond.token, { pool: authPool }) !== null) {
+      fail('SECOND_SESSION_REMAINS_VALID')
+    }
+  })
+
+  let logoutSession
+  let logoutResponse
+  let logoutBody
+  let logoutCookie
+  await check('34. Create one HTTP session for logout checks', async () => {
+    logoutSession = await createHttpSession()
+  })
+  await check('35. Logout without cookie returns HTTP 200', async () => {
+    const response = await fetch(`${baseUrl}/api/auth/logout`, { method: 'POST' })
+    if (response.status !== 200) fail('LOGOUT_MISSING_COOKIE_STATUS')
+    if (!response.headers.get('set-cookie')) fail('LOGOUT_DELETE_COOKIE_MISSING')
+  })
+  await check('36. Logout with invalid cookie returns HTTP 200', async () => {
+    const response = await fetch(`${baseUrl}/api/auth/logout`, {
+      method: 'POST',
+      headers: { cookie: `planner_session=${'A'.repeat(64)}` },
+    })
+    if (response.status !== 200) fail('LOGOUT_INVALID_COOKIE_STATUS')
+    if (!response.headers.get('set-cookie')) fail('LOGOUT_DELETE_COOKIE_MISSING')
+  })
+  await check('37. Logout with unknown token returns HTTP 200', async () => {
+    const response = await fetch(`${baseUrl}/api/auth/logout`, {
+      method: 'POST',
+      headers: { cookie: `planner_session=${'c'.repeat(64)}` },
+    })
+    if (response.status !== 200) fail('LOGOUT_UNKNOWN_TOKEN_STATUS')
+    if (!response.headers.get('set-cookie')) fail('LOGOUT_DELETE_COOKIE_MISSING')
+  })
+  await check('38. Logout with an active cookie returns HTTP 200', async () => {
+    logoutResponse = await fetch(`${baseUrl}/api/auth/logout`, {
+      method: 'POST',
+      headers: { cookie: logoutSession?.cookieHeader || '' },
+    })
+    if (logoutResponse.status !== 200) fail('LOGOUT_ACTIVE_SESSION_STATUS')
+    logoutBody = await logoutResponse.json()
+    logoutCookie = logoutResponse.headers.get('set-cookie')
+  })
+  await check('39. Logout JSON matches the logged_out contract', async () => {
+    if (JSON.stringify(logoutBody) !== JSON.stringify({ status: 'logged_out' })) {
+      fail('LOGOUT_RESPONSE_CONTRACT_INVALID')
+    }
+  })
+  await check('40. Logout sends an expired deletion cookie', async () => {
+    if (!logoutCookie || !/Max-Age=0/.test(logoutCookie)) fail('LOGOUT_MAX_AGE_INVALID')
+    if (!/Expires=Thu, 01 Jan 1970 00:00:00 GMT/.test(logoutCookie)) fail('LOGOUT_EXPIRES_INVALID')
+  })
+  await check('41. Logout deletion cookie preserves secure attributes', async () => {
+    if (!logoutCookie || !/HttpOnly/.test(logoutCookie)) fail('LOGOUT_HTTP_ONLY_MISSING')
+    if (!/SameSite=Strict/.test(logoutCookie)) fail('LOGOUT_SAMESITE_INVALID')
+    if (!/(?:^|; )Path=\/(?:;|$)/.test(logoutCookie)) fail('LOGOUT_PATH_INVALID')
+  })
+  await check('42. Logout response contains Cache-Control: no-store', async () => {
+    if (!/no-store/i.test(logoutResponse?.headers.get('cache-control') || '')) {
+      fail('LOGOUT_CACHE_CONTROL_INVALID')
+    }
+  })
+  await check('43. Logged out token no longer passes validateSession()', async () => {
+    if (!logoutSession || await validateSession(logoutSession.token, { pool: authPool }) !== null) {
+      fail('LOGOUT_SESSION_STILL_VALID')
+    }
+  })
+  await check('44. GET /api/auth/session returns HTTP 401 for the logged out token', async () => {
+    const response = await fetch(sessionUrl, {
+      headers: { cookie: logoutSession?.cookieHeader || '' },
+    })
+    if (response.status !== 401) fail('LOGOUT_SESSION_ENDPOINT_STATUS')
+  })
+  await check('45. Repeated logout returns HTTP 200', async () => {
+    const response = await fetch(`${baseUrl}/api/auth/logout`, {
+      method: 'POST',
+      headers: { cookie: logoutSession?.cookieHeader || '' },
+    })
+    if (response.status !== 200) fail('LOGOUT_REPEAT_STATUS')
+    if (!response.headers.get('set-cookie')) fail('LOGOUT_REPEAT_DELETE_COOKIE_MISSING')
+  })
+  await check('46. Alternative token sources do not revoke an active session', async () => {
+    const alternativeSession = await createHttpSession()
+    const response = await fetch(`${baseUrl}/api/auth/logout?token=${alternativeSession.token}`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${alternativeSession.token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ token: alternativeSession.token }),
+    })
+    if (response.status !== 200) fail('LOGOUT_ALTERNATIVE_SOURCE_STATUS')
+    if (!await validateSession(alternativeSession.token, { pool: authPool })) {
+      fail('LOGOUT_ALTERNATIVE_SOURCE_REVOKED_SESSION')
+    }
+  })
 }
 
 async function cleanup() {
-  if (createdToken && authPool) {
-    try {
-      await revokeSession(createdToken, { pool: authPool })
-    } catch (error) {
-      console.error(`[WARN] Session cleanup failed: ${safeErrorCode(error)}`)
-      results.push({ name: 'Cleanup created session', status: 'FAIL', code: 'SESSION_CLEANUP_FAILED' })
+  let sessionCleanupFailed = false
+  if (authPool) {
+    for (const token of createdTokens) {
+      try {
+        await revokeSession(token, { pool: authPool })
+      } catch {
+        sessionCleanupFailed = true
+      }
     }
+  }
+  if (sessionCleanupFailed) {
+    console.error('[WARN] Session cleanup failed')
+    results.push({ name: 'Cleanup created sessions', status: 'FAIL', code: 'SESSION_CLEANUP_FAILED' })
   }
   if (server) {
     try {
