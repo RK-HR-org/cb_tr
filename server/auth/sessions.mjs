@@ -5,8 +5,7 @@ import {
   prepareCredentials,
 } from './credentials.mjs'
 import { isCanonicalUuid } from '../utils/uuid.mjs'
-
-const SESSION_TOKEN_PATTERN = /^[0-9a-f]{64}$/
+import { isSessionToken } from './session-cookie.mjs'
 
 export class SessionInputError extends Error {
   constructor(code = 'INVALID_SESSION_INPUT') {
@@ -51,7 +50,7 @@ function requireField(row, field) {
 }
 
 function validateToken(token) {
-  if (typeof token !== 'string' || !SESSION_TOKEN_PATTERN.test(token)) {
+  if (!isSessionToken(token)) {
     throw new SessionInputError('INVALID_SESSION_TOKEN')
   }
 }
@@ -105,7 +104,7 @@ function normalizeResult(result, fields, operation) {
     const profile = normalizeAuthProfile(row)
     const expiresAt = normalizeExpiresAt(row.expires_at)
     if (operation === 'create') {
-      if (typeof row.session_token !== 'string' || !SESSION_TOKEN_PATTERN.test(row.session_token)) {
+      if (!isSessionToken(row.session_token)) {
         invalidResult('INVALID_SESSION_TOKEN_RESULT')
       }
       return {
