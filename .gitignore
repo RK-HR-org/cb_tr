@@ -31,7 +31,10 @@ tmp_*.txt
 # Environment variables
 .env
 .env.*
+.env.server
+.env.server.*
 !.env.example
+!.env.server.example
 
 # Vercel
 .vercel/
