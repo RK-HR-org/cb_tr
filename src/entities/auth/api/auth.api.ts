@@ -1,4 +1,4 @@
-import { apiRequest } from '../../../shared/api/http-client'
+import { apiRequest, HttpError } from '../../../shared/api/http-client'
 import { httpAuth } from '../../../shared/api/http-client'
 import { isValidLogin, isValidPassword, toAuthEmail } from '../lib/credentials'
 import { mapUserToProfile } from '../lib/map-profile'
@@ -75,8 +75,9 @@ export async function signOut(): Promise<void> {
 
 export async function getSession(): Promise<Session | null> {
   const { data, error } = await httpAuth.auth.getSession()
-  if (error) throw error
-  return data.session
+  if (!error) return data.session
+  if (error instanceof HttpError && error.status === 401) return null
+  throw error
 }
 
 export function getProfileFromSession(session: Session | null): AppProfile | null {

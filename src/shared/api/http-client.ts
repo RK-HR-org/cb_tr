@@ -1,13 +1,15 @@
 type Filter = { column: string; operator: string; value: unknown }
 type Order = { column: string; ascending?: boolean; nullsFirst?: boolean }
 
-class HttpError extends Error {
+export class HttpError extends Error {
   code: string
+  status: number
 
-  constructor(message: string, code = 'HTTP_REQUEST_FAILED') {
+  constructor(message: string, code = 'HTTP_REQUEST_FAILED', status = 0) {
     super(message)
     this.name = 'HttpError'
     this.code = code
+    this.status = status
   }
 }
 
@@ -20,7 +22,11 @@ async function request(body: Record<string, unknown>): Promise<any> {
   })
   const payload = await response.json().catch(() => ({}))
   if (!response.ok || payload?.error) {
-    throw new HttpError(payload?.error?.message || 'Request failed', payload?.error?.code)
+    throw new HttpError(
+      payload?.error?.message || 'Request failed',
+      payload?.error?.code,
+      response.status,
+    )
   }
   return payload
 }
@@ -172,6 +178,12 @@ export const httpAuth = {
 export async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch(`/api${path}`, { credentials: 'include', ...options })
   const body = await response.json().catch(() => ({}))
-  if (!response.ok) throw new HttpError(body?.error?.message || 'Request failed', body?.error?.code)
+  if (!response.ok) {
+    throw new HttpError(
+      body?.error?.message || 'Request failed',
+      body?.error?.code,
+      response.status,
+    )
+  }
   return body as T
 }

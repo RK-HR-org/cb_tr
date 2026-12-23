@@ -51,9 +51,12 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function signOut() {
-    await apiSignOut()
-    clearAppCaches()
-    setProfile(null)
+    try {
+      await apiSignOut()
+    } finally {
+      clearAppCaches()
+      setProfile(null)
+    }
   }
 
   return { profile, initialized, login, initializeAuth, signOut }
