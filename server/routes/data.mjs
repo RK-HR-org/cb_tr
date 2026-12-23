@@ -37,18 +37,18 @@ const ORDER_COLUMNS = new Set(['id', 'name', 'full_name', 'sort_order', 'start_d
 const FILTER_OPERATORS = new Set(['eq', 'in', 'is', 'neq', 'gte', 'lte', 'gt', 'lt'])
 
 const RPC_DEFINITIONS = Object.freeze({
-  list_gantt_activities_with_location: { args: ['p_from', 'p_to'], returnsRows: true },
-  list_gantt_activities: { args: ['p_from', 'p_to'], returnsRows: true },
-  save_project_card: { args: ['p_project_id', 'p_payload', 'p_direction_ids'], returnsScalar: true },
-  save_trainer_activity: { args: ['p_record_id', 'p_trainer_id', 'p_participant_ids', 'p_can_manage_participants', 'p_payload'], returnsScalar: false },
-  submit_trainer_activity_change: { args: ['p_change_type', 'p_trainer_project_id', 'p_payload'], returnsScalar: true },
-  approve_activity_change: { args: ['p_request_id'], returnsScalar: false },
-  reject_activity_change: { args: ['p_request_id', 'p_notes'], returnsScalar: false },
+  list_gantt_activities_with_location: { args: [['p_from', 'text'], ['p_to', 'text']], returnsRows: true },
+  list_gantt_activities: { args: [['p_from', 'text'], ['p_to', 'text']], returnsRows: true },
+  save_project_card: { args: [['p_project_id', 'bigint'], ['p_payload', 'jsonb'], ['p_direction_ids', 'bigint[]']], returnsScalar: true },
+  save_trainer_activity: { args: [['p_record_id', 'bigint'], ['p_trainer_id', 'bigint'], ['p_participant_ids', 'bigint[]'], ['p_can_manage_participants', 'boolean'], ['p_payload', 'jsonb']], returnsScalar: false },
+  submit_trainer_activity_change: { args: [['p_change_type', 'text'], ['p_trainer_project_id', 'bigint'], ['p_payload', 'jsonb']], returnsScalar: true },
+  approve_activity_change: { args: [['p_request_id', 'bigint']], returnsScalar: false },
+  reject_activity_change: { args: [['p_request_id', 'bigint'], ['p_notes', 'text']], returnsScalar: false },
   count_pending_activity_change_requests: { args: [], returnsScalar: true },
-  sync_admin_calendar_event_trainers: { args: ['p_event_ids', 'p_trainer_ids'], returnsScalar: false },
-  delete_admin_calendar_events: { args: ['p_event_ids'], returnsScalar: true },
-  delete_admin_calendar_event_future_series: { args: ['p_event_id'], returnsScalar: true },
-  save_program_schedule: { args: ['p_program_project_id', 'p_start_date', 'p_gap_value', 'p_gap_unit', 'p_calendar_mode', 'p_modules'], returnsScalar: true },
+  sync_admin_calendar_event_trainers: { args: [['p_event_ids', 'bigint[]'], ['p_trainer_ids', 'bigint[]']], returnsScalar: false },
+  delete_admin_calendar_events: { args: [['p_event_ids', 'bigint[]']], returnsScalar: true },
+  delete_admin_calendar_event_future_series: { args: [['p_event_id', 'bigint']], returnsScalar: true },
+  save_program_schedule: { args: [['p_program_project_id', 'bigint'], ['p_start_date', 'date'], ['p_gap_value', 'integer'], ['p_gap_unit', 'text'], ['p_calendar_mode', 'text'], ['p_modules', 'jsonb']], returnsScalar: true },
 })
 
 function safeError(error) {
@@ -57,6 +57,44 @@ function safeError(error) {
 
 function errorStatus(error) {
   return typeof error?.code === 'string' && /^[0-9A-Z]{5}$/.test(error.code) ? 500 : 400
+}
+
+function safeDataErrorReason(error) {
+  const sqlState = typeof error?.code === 'string' && /^[0-9A-Z]{5}$/.test(error.code)
+    ? error.code
+    : undefined
+  if (sqlState?.startsWith('08')) return 'postgresql_connection_failure'
+  if (sqlState === '42501') return 'postgresql_permission_denied'
+  if (sqlState?.startsWith('42')) return 'postgresql_schema_or_query_failure'
+  if (sqlState?.startsWith('22')) return 'postgresql_data_error'
+  if (sqlState?.startsWith('23')) return 'postgresql_constraint_failure'
+  return 'data_operation_failure'
+}
+
+function logDataDiagnostic(request, error) {
+  const body = request.body
+  const resource = body?.kind === 'rpc' && typeof body.function === 'string' && Object.hasOwn(RPC_DEFINITIONS, body.function)
+    ? `rpc:${body.function}`
+    : body?.kind === 'table' && typeof body.table === 'string' && Object.hasOwn(TABLE_COLUMNS, body.table)
+      ? `table:${body.table}`
+      : 'unknown'
+  const operation = body?.kind === 'table' && typeof body.operation === 'string' && /^(select|insert|update|upsert|delete)$/.test(body.operation)
+    ? body.operation
+    : body?.kind === 'rpc'
+      ? 'rpc'
+      : 'unknown'
+  const sqlState = typeof error?.code === 'string' && /^[0-9A-Z]{5}$/.test(error.code)
+    ? error.code
+    : undefined
+  const details = {
+    stage: 'data-query',
+    code: 'DATA_QUERY_FAILED',
+    reason: safeDataErrorReason(error),
+    resource,
+    operation,
+  }
+  if (sqlState) details.sqlState = sqlState
+  console.error(`[data] ${JSON.stringify(details)}`)
 }
 
 function assertTable(table) {
@@ -128,10 +166,12 @@ function relatedSelect(table, request, values) {
   let sql = `SELECT ${relationSql}`
   sql += buildFilters(request.filters, values, 't.')
   sql += buildOrFilters(request.or, values, 't.')
+  const orderClauses = []
   for (const item of request.order || []) {
     if (!ORDER_COLUMNS.has(item.column) || !TABLE_COLUMNS[table].includes(item.column)) throw new Error('Unsupported order column')
-    sql += ` ORDER BY t.${quoteIdentifier(item.column)} ${item.ascending === false ? 'DESC' : 'ASC'} ${item.nullsFirst === true ? 'NULLS FIRST' : item.nullsFirst === false ? 'NULLS LAST' : ''}`
+    orderClauses.push(`t.${quoteIdentifier(item.column)} ${item.ascending === false ? 'DESC' : 'ASC'} ${item.nullsFirst === true ? 'NULLS FIRST' : item.nullsFirst === false ? 'NULLS LAST' : ''}`.trim())
   }
+  if (orderClauses.length) sql += ` ORDER BY ${orderClauses.join(', ')}`
   if (Number.isInteger(request.rangeFrom) && Number.isInteger(request.rangeTo)) {
     values.push(Math.max(0, request.rangeTo - request.rangeFrom + 1), Math.max(0, request.rangeFrom))
     sql += ` LIMIT $${values.length - 1} OFFSET $${values.length}`
@@ -167,10 +207,12 @@ async function executeTable(client, request) {
     }
     sql += buildFilters(request.filters, values)
     sql += buildOrFilters(request.or, values)
+    const orderClauses = []
     for (const item of request.order || []) {
       if (!ORDER_COLUMNS.has(item.column) || !TABLE_COLUMNS[table].includes(item.column)) throw new Error('Unsupported order column')
-      sql += ` ORDER BY ${quoteIdentifier(item.column)} ${item.ascending === false ? 'DESC' : 'ASC'} ${item.nullsFirst === true ? 'NULLS FIRST' : item.nullsFirst === false ? 'NULLS LAST' : ''}`
+      orderClauses.push(`${quoteIdentifier(item.column)} ${item.ascending === false ? 'DESC' : 'ASC'} ${item.nullsFirst === true ? 'NULLS FIRST' : item.nullsFirst === false ? 'NULLS LAST' : ''}`.trim())
     }
+    if (orderClauses.length) sql += ` ORDER BY ${orderClauses.join(', ')}`
     if (Number.isInteger(request.rangeFrom) && Number.isInteger(request.rangeTo)) {
       values.push(Math.max(0, request.rangeTo - request.rangeFrom + 1), Math.max(0, request.rangeFrom))
       sql += ` LIMIT $${values.length - 1} OFFSET $${values.length}`
@@ -221,9 +263,12 @@ async function executeRpc(client, request) {
   const definition = RPC_DEFINITIONS[request.function]
   if (!definition) throw new Error('Unsupported RPC')
   const args = request.args && typeof request.args === 'object' ? request.args : {}
-  const values = definition.args.map((name) => args[name] ?? null)
+  const values = definition.args.map(([name]) => args[name] ?? null)
   const placeholders = values.map((_, index) => `$${index + 1}`).join(', ')
-  const call = `public.${quoteIdentifier(request.function)}(${placeholders})`
+  const typedPlaceholders = definition.args
+    .map(([, type], index) => `$${index + 1}::${type}`)
+    .join(', ')
+  const call = `public.${quoteIdentifier(request.function)}(${typedPlaceholders})`
   const sql = definition.returnsRows
     ? `SELECT * FROM ${call}`
     : definition.returnsScalar
@@ -251,10 +296,11 @@ export function createDataRouter() {
       response.json(result)
     } catch (error) {
       if (response.headersSent) return next(error)
+      if (errorStatus(error) === 500) logDataDiagnostic(request, error)
       response.status(errorStatus(error)).json({ error: safeError(error) })
     }
   })
   return router
 }
 
-export { userContext }
+export { executeRpc, executeTable, userContext }
