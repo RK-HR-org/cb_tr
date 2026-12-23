@@ -35,6 +35,8 @@ const TABLE_COLUMNS = Object.freeze({
 
 const ORDER_COLUMNS = new Set(['id', 'name', 'full_name', 'sort_order', 'start_date', 'start_datetime', 'event_date', 'submitted_at', 'parent_project_id', 'module_position'])
 const FILTER_OPERATORS = new Set(['eq', 'in', 'is', 'neq', 'gte', 'lte', 'gt', 'lt'])
+const UUID_FIELDS = new Set(['auth_user_id', 'event_group_id', 'series_id', 'source_event_key', 'trainer_event_group_id'])
+const NUMERIC_FIELDS = new Set(['duration_hours', 'module_gap_value', 'training_days_per_trainer_week', 'weight'])
 
 const RPC_DEFINITIONS = Object.freeze({
   list_gantt_activities_with_location: { args: [['p_from', 'text'], ['p_to', 'text']], returnsRows: true },
@@ -150,6 +152,44 @@ function quoteIdentifier(identifier) {
   return `"${identifier}"`
 }
 
+function isIntegerField(field) {
+  return field === 'id'
+    || field.endsWith('_id')
+    || field === 'duration_days'
+    || field === 'module_position'
+    || field === 'occurrence_index'
+    || field === 'participant_count'
+    || field === 'required_trainer_count'
+    || field === 'year'
+}
+
+function normalizeDataScalar(value, field) {
+  if (typeof value !== 'string') return value
+  if (UUID_FIELDS.has(field)) return value
+  if (isIntegerField(field) && /^-?\d+$/.test(value)) {
+    const parsed = Number(value)
+    if (Number.isSafeInteger(parsed)) return parsed
+  }
+  if (NUMERIC_FIELDS.has(field) && /^-?(?:\d+\.?\d*|\.\d+)$/.test(value)) {
+    const parsed = Number(value)
+    if (Number.isFinite(parsed)) return parsed
+  }
+  return value
+}
+
+function normalizeDataRow(row) {
+  if (!row || typeof row !== 'object' || Array.isArray(row) || row instanceof Date) return row
+  return Object.fromEntries(Object.entries(row).map(([key, value]) => {
+    if (Array.isArray(value)) return [key, value.map((item) => normalizeDataRow(item))]
+    if (value && typeof value === 'object' && !(value instanceof Date)) return [key, normalizeDataRow(value)]
+    return [key, normalizeDataScalar(value, key)]
+  }))
+}
+
+function normalizeDataRows(rows) {
+  return rows.map(normalizeDataRow)
+}
+
 function relatedSelect(table, request, values) {
   if (typeof request.select !== 'string' || !request.select.includes('(')) return null
   const base = `t.*`
@@ -202,8 +242,8 @@ async function executeTable(client, request) {
         return { data: null, count: Number(count.rows[0]?.count || 0) }
       }
       const result = await client.query(relationSql, relatedValues)
-      if (request.single) return { data: result.rows[0] || null }
-      return { data: result.rows }
+      if (request.single) return { data: normalizeDataRow(result.rows[0]) || null }
+      return { data: normalizeDataRows(result.rows) }
     }
     sql += buildFilters(request.filters, values)
     sql += buildOrFilters(request.or, values)
@@ -224,8 +264,8 @@ async function executeTable(client, request) {
       return { data: null, count: Number(count.rows[0]?.count || 0) }
     }
     const result = await client.query(sql, values)
-    if (request.single) return { data: result.rows[0] || null }
-    return { data: result.rows }
+    if (request.single) return { data: normalizeDataRow(result.rows[0]) || null }
+    return { data: normalizeDataRows(result.rows) }
   }
 
   const payload = request.payload
@@ -241,7 +281,7 @@ async function executeTable(client, request) {
     const valuesSql = rows.map((row) => `(${columns.map((column) => { values.push(row[column] ?? null); return `$${values.length}` }).join(', ')})`).join(', ')
     const conflict = operation === 'upsert' ? ' ON CONFLICT DO UPDATE SET ' + columns.filter((column) => column !== 'id').map((column) => `${quoteIdentifier(column)} = EXCLUDED.${quoteIdentifier(column)}`).join(', ') : ''
     const result = await client.query(`INSERT INTO public.${quoteIdentifier(table)} (${columns.map(quoteIdentifier).join(', ')}) VALUES ${valuesSql}${conflict}${request.returning ? ` RETURNING ${selectedColumns(table, request.select).map(quoteIdentifier).join(', ')}` : ''}`, values)
-    return { data: request.returning ? (request.single ? result.rows[0] : result.rows) : null }
+    return { data: request.returning ? (request.single ? normalizeDataRow(result.rows[0]) : normalizeDataRows(result.rows)) : null }
   }
   const filters = request.filters || []
   if (operation === 'update') {
@@ -250,11 +290,11 @@ async function executeTable(client, request) {
     const set = columns.map((column) => { values.push(payload[column]); return `${quoteIdentifier(column)} = $${values.length}` })
     const where = `${buildFilters(filters, values)}${buildOrFilters(request.or, values)}`
     const result = await client.query(`UPDATE public.${quoteIdentifier(table)} SET ${set.join(', ')}${where}${request.returning ? ` RETURNING ${selectedColumns(table, request.select).map(quoteIdentifier).join(', ')}` : ''}`, values)
-    return { data: request.returning ? (request.single ? result.rows[0] : result.rows) : null }
+    return { data: request.returning ? (request.single ? normalizeDataRow(result.rows[0]) : normalizeDataRows(result.rows)) : null }
   }
   if (operation === 'delete') {
     const result = await client.query(`DELETE FROM public.${quoteIdentifier(table)}${buildFilters(filters, values)}${buildOrFilters(request.or, values)}${request.returning ? ' RETURNING id' : ''}`, values)
-    return { data: request.returning ? result.rows : null }
+    return { data: request.returning ? normalizeDataRows(result.rows) : null }
   }
   throw new Error('Unsupported data operation')
 }
@@ -278,9 +318,9 @@ async function executeRpc(client, request) {
   if (definition.returnsRows) {
     let rows = result.rows
     if (Number.isInteger(request.rangeFrom) && Number.isInteger(request.rangeTo)) rows = rows.slice(request.rangeFrom, request.rangeTo + 1)
-    return { data: rows }
+    return { data: normalizeDataRows(rows) }
   }
-  if (definition.returnsScalar) return { data: result.rows[0] ? Object.values(result.rows[0])[0] : null }
+  if (definition.returnsScalar) return { data: result.rows[0] ? normalizeDataScalar(Object.values(result.rows[0])[0], 'value') : null }
   return { data: null }
 }
 

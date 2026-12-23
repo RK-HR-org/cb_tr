@@ -82,4 +82,31 @@ describe('Data API RPC dispatch', () => {
     assert.equal((queryText.match(/ORDER BY/g) || []).length, 1)
     assert.match(queryText, /ORDER BY t\."parent_project_id" ASC NULLS FIRST, t\."module_position" ASC NULLS LAST, t\."name" ASC/)
   })
+
+  it('normalizes PostgreSQL bigint identifiers to the Supabase JSON number contract', async () => {
+    const client = {
+      async query() {
+        return {
+          rows: [{
+            id: '42',
+            project_main_id: '101',
+            event_group_id: '4d2f4b50-5c5e-4e4a-9d7e-8c07ac0cc001',
+            required_trainer_count: 2,
+            project_names: { color: '#2563eb', participant_count: '12' },
+          }],
+        }
+      },
+    }
+
+    const result = await executeTable(client, {
+      kind: 'table',
+      table: 'admin_calendar_events',
+      select: 'id, project_main_id, event_group_id, required_trainer_count, project_names (color, participant_count)',
+    })
+
+    assert.equal(typeof result.data[0].id, 'number')
+    assert.equal(typeof result.data[0].project_main_id, 'number')
+    assert.equal(typeof result.data[0].event_group_id, 'string')
+    assert.equal(typeof result.data[0].project_names.participant_count, 'number')
+  })
 })
