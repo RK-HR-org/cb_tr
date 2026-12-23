@@ -163,7 +163,16 @@ function isIntegerField(field) {
     || field === 'year'
 }
 
+function isDateOnlyField(field) {
+  return field === 'date' || field.endsWith('_date')
+}
+
+function localDateString(value) {
+  return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`
+}
+
 function normalizeDataScalar(value, field) {
+  if (value instanceof Date && isDateOnlyField(field)) return localDateString(value)
   if (typeof value !== 'string') return value
   if (UUID_FIELDS.has(field)) return value
   if (isIntegerField(field) && /^-?\d+$/.test(value)) {

@@ -109,4 +109,36 @@ describe('Data API RPC dispatch', () => {
     assert.equal(typeof result.data[0].event_group_id, 'string')
     assert.equal(typeof result.data[0].project_names.participant_count, 'number')
   })
+
+  it('serializes PostgreSQL DATE fields as YYYY-MM-DD while preserving timestamps', async () => {
+    const client = {
+      async query() {
+        return {
+          rows: [{
+            start_date: new Date(2026, 11, 1),
+            end_date: new Date(2026, 11, 3),
+            event_date: new Date(2027, 0, 1),
+            start_datetime: new Date('2026-12-01T09:00:00.000Z'),
+          }],
+        }
+      },
+    }
+
+    const result = await executeTable(client, {
+      kind: 'table',
+      table: 'production_calendar_days',
+      select: 'event_date',
+    })
+
+    assert.match(result.data[0].event_date, /^\d{4}-\d{2}-\d{2}$/)
+
+    const timestampResult = await executeTable(client, {
+      kind: 'table',
+      table: 'admin_calendar_events',
+      select: 'start_date, end_date, start_datetime',
+    })
+    assert.match(timestampResult.data[0].start_date, /^\d{4}-\d{2}-\d{2}$/)
+    assert.match(timestampResult.data[0].end_date, /^\d{4}-\d{2}-\d{2}$/)
+    assert.equal(timestampResult.data[0].start_datetime instanceof Date, true)
+  })
 })
