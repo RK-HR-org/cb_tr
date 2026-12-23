@@ -561,6 +561,30 @@ describe('Auth login route', () => {
     server = null
   })
 
+  it('uses the supplied production runtime config for auth routes', async () => {
+    const started = await startTestServer({
+      runtimeConfig: {
+        nodeEnv: 'production',
+        host: '0.0.0.0',
+        appOrigin: 'https://planner.example.test',
+        authLoginEnabled: true,
+        authLoginRateLimit: {
+          ipMaxRequests: 50,
+          loginMaxFailures: 5,
+          windowMs: 900000,
+          maxEntries: 10000,
+        },
+      },
+    })
+    try {
+      const response = await fetch(`${started.url}/api/auth/session`)
+      assert.equal(response.status, 401)
+      assert.notEqual((await response.json()).error.code, 'AUTH_SESSION_DISABLED')
+    } finally {
+      await stopTestServer(started.server)
+    }
+  })
+
   it('returns a safe 500 for an internal session error', async () => {
     ({ server, url } = await startTestServer({
       isEnabled: () => true,

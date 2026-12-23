@@ -18,18 +18,22 @@ const invalidCredentialsResponse = {
 }
 
 export function createAuthRouter({
+  runtimeConfig,
   create = createSession,
   revoke = revokeSession,
   requireAuth: authMiddleware = requireAuth,
   rateLimiter,
-  isEnabled = () => loadRuntimeConfig().authLoginEnabled,
-  getRuntimeConfig = () => loadRuntimeConfig({ loadEnv: false }),
+  isEnabled,
+  getRuntimeConfig,
 } = {}) {
   const router = Router()
-  const loginLimiter = rateLimiter || createLoginRateLimiter(loadRuntimeConfig().authLoginRateLimit)
+  const resolvedRuntimeConfig = runtimeConfig || loadRuntimeConfig()
+  const authEnabled = isEnabled || (() => resolvedRuntimeConfig.authLoginEnabled)
+  const readRuntimeConfig = getRuntimeConfig || (() => resolvedRuntimeConfig)
+  const loginLimiter = rateLimiter || createLoginRateLimiter(resolvedRuntimeConfig.authLoginRateLimit)
 
   router.use((request, _response, next) => {
-    if (request.method !== 'POST' || request.path !== '/login' || !isEnabled()) {
+    if (request.method !== 'POST' || request.path !== '/login' || !authEnabled()) {
       next()
       return
     }
@@ -51,7 +55,7 @@ export function createAuthRouter({
 
   router.get('/session', (request, response, next) => {
     response.setHeader('Cache-Control', 'no-store')
-    if (!isEnabled()) {
+    if (!authEnabled()) {
       response.status(404).json({
         error: {
           code: 'AUTH_SESSION_DISABLED',
@@ -88,7 +92,7 @@ export function createAuthRouter({
     const token = extractSessionToken(request.headers.cookie)
     try {
       if (token) await revoke(token)
-      clearSessionCookie(response, getRuntimeConfig())
+      clearSessionCookie(response, readRuntimeConfig())
       response.status(200).json({ status: 'logged_out' })
     } catch (error) {
       logAuthDiagnostic('http-response', 'LOGOUT_INTERNAL_ERROR', error)
@@ -98,7 +102,7 @@ export function createAuthRouter({
 
   router.post('/login', async (request, response, next) => {
     try {
-      if (!isEnabled()) {
+      if (!authEnabled()) {
         response.status(404).json({
           error: {
             code: 'AUTH_LOGIN_DISABLED',
@@ -149,7 +153,7 @@ export function createAuthRouter({
       finishAttempt('success')
 
       try {
-        setSessionCookie(response, session.sessionToken, session.expiresAt, getRuntimeConfig())
+        setSessionCookie(response, session.sessionToken, session.expiresAt, readRuntimeConfig())
         response.status(200).json({
           status: 'authenticated',
           user: {
