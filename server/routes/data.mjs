@@ -137,10 +137,12 @@ function buildFilters(filters, values, prefix = '') {
   return clauses.length ? ` WHERE ${clauses.join(' AND ')}` : ''
 }
 
-function buildOrFilters(filters, values, prefix = '') {
+function buildOrFilters(filters, values, prefix = '', hasBaseFilters = false) {
   if (!Array.isArray(filters) || !filters.length) return ''
   const sql = buildFilters(filters, values, prefix).replace(/^ WHERE /, '')
-  return sql ? ` AND (${sql.replaceAll(' AND ', ' OR ')})` : ''
+  if (!sql) return ''
+  const conjunction = hasBaseFilters ? ' AND ' : ' WHERE '
+  return `${conjunction}(${sql.replaceAll(' AND ', ' OR ')})`
 }
 
 function allowedColumn(column) {
@@ -214,7 +216,7 @@ function relatedSelect(table, request, values) {
   if (!relationSql) return null
   let sql = `SELECT ${relationSql}`
   sql += buildFilters(request.filters, values, 't.')
-  sql += buildOrFilters(request.or, values, 't.')
+  sql += buildOrFilters(request.or, values, 't.', Array.isArray(request.filters) && request.filters.length > 0)
   const orderClauses = []
   for (const item of request.order || []) {
     if (!ORDER_COLUMNS.has(item.column) || !TABLE_COLUMNS[table].includes(item.column)) throw new Error('Unsupported order column')
@@ -246,7 +248,7 @@ async function executeTable(client, request) {
     if (relationSql) {
       if (request.countHead) {
         const countValues = []
-        const countFilters = `${buildFilters(request.filters, countValues)}${buildOrFilters(request.or, countValues)}`
+        const countFilters = `${buildFilters(request.filters, countValues)}${buildOrFilters(request.or, countValues, '', Array.isArray(request.filters) && request.filters.length > 0)}`
         const count = await client.query(`SELECT count(*)::int AS count FROM public.${quoteIdentifier(table)}${countFilters}`, countValues)
         return { data: null, count: Number(count.rows[0]?.count || 0) }
       }
@@ -255,7 +257,7 @@ async function executeTable(client, request) {
       return { data: normalizeDataRows(result.rows) }
     }
     sql += buildFilters(request.filters, values)
-    sql += buildOrFilters(request.or, values)
+    sql += buildOrFilters(request.or, values, '', Array.isArray(request.filters) && request.filters.length > 0)
     const orderClauses = []
     for (const item of request.order || []) {
       if (!ORDER_COLUMNS.has(item.column) || !TABLE_COLUMNS[table].includes(item.column)) throw new Error('Unsupported order column')
@@ -268,7 +270,7 @@ async function executeTable(client, request) {
     }
     if (request.countHead) {
       const countValues = []
-      const countFilters = `${buildFilters(request.filters, countValues)}${buildOrFilters(request.or, countValues)}`
+      const countFilters = `${buildFilters(request.filters, countValues)}${buildOrFilters(request.or, countValues, '', Array.isArray(request.filters) && request.filters.length > 0)}`
       const count = await client.query(`SELECT count(*)::int AS count FROM public.${quoteIdentifier(table)}${countFilters}`, countValues)
       return { data: null, count: Number(count.rows[0]?.count || 0) }
     }
@@ -297,12 +299,12 @@ async function executeTable(client, request) {
     const columns = Object.keys(payload || {})
     if (!columns.length || columns.some((column) => !allowed.has(column))) throw new Error('Unsupported payload column')
     const set = columns.map((column) => { values.push(payload[column]); return `${quoteIdentifier(column)} = $${values.length}` })
-    const where = `${buildFilters(filters, values)}${buildOrFilters(request.or, values)}`
+    const where = `${buildFilters(filters, values)}${buildOrFilters(request.or, values, '', filters.length > 0)}`
     const result = await client.query(`UPDATE public.${quoteIdentifier(table)} SET ${set.join(', ')}${where}${request.returning ? ` RETURNING ${selectedColumns(table, request.select).map(quoteIdentifier).join(', ')}` : ''}`, values)
     return { data: request.returning ? (request.single ? normalizeDataRow(result.rows[0]) : normalizeDataRows(result.rows)) : null }
   }
   if (operation === 'delete') {
-    const result = await client.query(`DELETE FROM public.${quoteIdentifier(table)}${buildFilters(filters, values)}${buildOrFilters(request.or, values)}${request.returning ? ' RETURNING id' : ''}`, values)
+    const result = await client.query(`DELETE FROM public.${quoteIdentifier(table)}${buildFilters(filters, values)}${buildOrFilters(request.or, values, '', filters.length > 0)}${request.returning ? ' RETURNING id' : ''}`, values)
     return { data: request.returning ? normalizeDataRows(result.rows) : null }
   }
   throw new Error('Unsupported data operation')

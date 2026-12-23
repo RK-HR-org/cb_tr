@@ -141,4 +141,33 @@ describe('Data API RPC dispatch', () => {
     assert.match(timestampResult.data[0].end_date, /^\d{4}-\d{2}-\d{2}$/)
     assert.equal(timestampResult.data[0].start_datetime instanceof Date, true)
   })
+
+  it('generates a valid WHERE clause when only OR filters are provided', async () => {
+    let queryText = ''
+    let queryValues = []
+    const client = {
+      async query(text, values) {
+        queryText = text
+        queryValues = values
+        return { rows: Array.from({ length: 9 }, (_, index) => ({ id: index + 1, name: `Location ${index + 1}`, is_active: index !== 8 })) }
+      },
+    }
+
+    const result = await executeTable(client, {
+      kind: 'table',
+      table: 'locations',
+      select: 'id, name, is_active',
+      filters: [],
+      or: [
+        { column: 'is_active', operator: 'eq', value: true },
+        { column: 'id', operator: 'eq', value: 2 },
+      ],
+      order: [{ column: 'name', ascending: true }],
+    })
+
+    assert.match(queryText, /FROM public\."locations" WHERE \("is_active" = \$1 OR "id" = \$2\) ORDER BY "name" ASC/)
+    assert.deepEqual(queryValues, [true, 2])
+    assert.doesNotMatch(queryText, /(?:= true|= 2)/)
+    assert.equal(result.data.length, 9)
+  })
 })
