@@ -307,7 +307,7 @@ describe('Credentials verification service', () => {
     }
   })
 
-  it('logs only a safe stage, code and SQLSTATE in development', () => {
+  it('logs only safe diagnostic metadata in development', () => {
     const previousEnv = process.env.NODE_ENV
     const previousError = console.error
     const messages = []
@@ -329,6 +329,26 @@ describe('Credentials verification service', () => {
       console.error = previousError
       if (previousEnv === undefined) delete process.env.NODE_ENV
       else process.env.NODE_ENV = previousEnv
+    }
+  })
+
+  it('logs a safe PostgreSQL reason in production without exposing error text', () => {
+    const previousError = console.error
+    const messages = []
+    console.error = (message) => messages.push(message)
+
+    try {
+      logAuthDiagnostic('sql-execution', 'VERIFY_CREDENTIALS_FAILED', {
+        code: '08006',
+        message: 'connection string and password must remain private',
+        detail: 'private database detail',
+      })
+      assert.equal(messages.length, 1)
+      assert.match(messages[0], /postgresql_connection_failure/)
+      assert.match(messages[0], /08006/)
+      assert.doesNotMatch(messages[0], /connection string|password|private|message|detail/i)
+    } finally {
+      console.error = previousError
     }
   })
 

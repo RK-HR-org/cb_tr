@@ -56,6 +56,9 @@ export async function signIn(login: string, password: string): Promise<SignInRes
   })
 
   if (error) {
+    if (!(error instanceof HttpError) || error.status !== 401) {
+      return { success: false, message: 'Authentication service is temporarily unavailable. Please try again later.' }
+    }
     return { success: false, message: 'Неверный логин или пароль' }
   }
 

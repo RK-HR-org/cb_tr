@@ -6,15 +6,58 @@ const LOGIN_PATTERN = /^[a-z0-9_]{3,32}$/
 const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+$/
 const MAX_PASSWORD_BYTES = 72
 
-export function logAuthDiagnostic(stage, code, error, safeDetails = {}) {
-  if (process.env.NODE_ENV !== 'development') return
-
-  const sqlState = typeof error?.code === 'string' && /^[0-9A-Z]{5}$/.test(error.code)
-    ? error.code
+function safeSqlState(error) {
+  const candidate = error?.sqlState || error?.code
+  return typeof candidate === 'string' && /^[0-9A-Z]{5}$/.test(candidate)
+    ? candidate
     : undefined
-  const details = { stage, code, ...safeDetails }
-  if (sqlState) details.sqlState = sqlState
-  console.error(`[auth] ${JSON.stringify(details)}`)
+}
+
+function safeErrorReason(error, code) {
+  if (typeof code === 'string' && code.startsWith('INVALID_INPUT_')) return 'invalid_authentication_input'
+  if (typeof code === 'string' && code.startsWith('INVALID_RESULT_')) return 'invalid_authentication_result'
+  if (typeof code === 'string' && code.startsWith('INVALID_')) return 'invalid_authentication_state'
+  const sqlState = safeSqlState(error)
+  if (sqlState?.startsWith('08')) return 'postgresql_connection_failure'
+  if (sqlState === '28P01' || sqlState?.startsWith('28')) return 'postgresql_authentication_failure'
+  if (sqlState === '42501') return 'postgresql_permission_denied'
+  if (sqlState?.startsWith('42')) return 'postgresql_schema_or_query_failure'
+  if (sqlState?.startsWith('53')) return 'postgresql_resource_failure'
+  if (sqlState?.startsWith('57')) return 'postgresql_server_failure'
+  if (error?.name === 'SessionDatabaseError') return 'postgresql_operation_failure'
+  return 'unexpected_internal_error'
+}
+
+function safeDetails(input) {
+  const details = {}
+  if (Number.isInteger(input?.rowCount) && input.rowCount >= 0) details.rowCount = input.rowCount
+  if (typeof input?.operation === 'string' && /^[A-Z_]+$/.test(input.operation)) details.operation = input.operation
+  if (Number.isInteger(input?.status) && input.status >= 400 && input.status <= 599) details.status = input.status
+  if (input?.fields && typeof input.fields === 'object' && !Array.isArray(input.fields)) {
+    const fields = {}
+    for (const [field, value] of Object.entries(input.fields)) {
+      if (!/^[a-z_]+$/.test(field) || !value || typeof value !== 'object') continue
+      fields[field] = {
+        present: value.present === true,
+        type: typeof value.type === 'string' && /^[a-z]+$/.test(value.type) ? value.type : 'unknown',
+        isNull: value.isNull === true,
+      }
+    }
+    if (Object.keys(fields).length > 0) details.fields = fields
+  }
+  return details
+}
+
+export function logAuthDiagnostic(stage, code, error, details = {}) {
+  const payload = {
+    stage: typeof stage === 'string' ? stage : 'unknown',
+    code: typeof code === 'string' ? code : 'UNKNOWN_AUTH_ERROR',
+    reason: safeErrorReason(error, code),
+    ...safeDetails(details),
+  }
+  const sqlState = safeSqlState(error)
+  if (sqlState) payload.sqlState = sqlState
+  console.error(`[auth] ${JSON.stringify(payload)}`)
 }
 
 class AuthResultValidationError extends Error {

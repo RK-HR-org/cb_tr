@@ -1,3 +1,5 @@
+import { logAuthDiagnostic } from '../auth/credentials.mjs'
+
 export function notFoundApi(request, response) {
   response.status(404).json({
     error: {
@@ -7,13 +9,17 @@ export function notFoundApi(request, response) {
   })
 }
 
-export function errorHandler(error, _request, response, _next) {
+export function errorHandler(error, request, response, _next) {
   if (response.headersSent) return
 
   const candidateStatus = error?.statusCode ?? error?.status
   const status = Number.isInteger(candidateStatus) && candidateStatus >= 400
     ? candidateStatus
     : 500
+
+  if (status >= 500 && request?.path?.startsWith('/api/auth')) {
+    logAuthDiagnostic('error-handler', 'HTTP_INTERNAL_ERROR', error, { status })
+  }
 
   if (status === 429 && error?.rateLimit === true) {
     response.setHeader('Retry-After', String(error.retryAfterSeconds))
