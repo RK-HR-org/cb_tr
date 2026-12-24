@@ -774,16 +774,27 @@ onBeforeUnmount(() => {
 
 /* Левая и правая границы каждой обычной записи */
 :deep(.gantt-bar) {
+  container-type: inline-size;
   border-left: 4px solid color-mix(in srgb, var(--gantt-bar-color) 50%, transparent);
   border-right: 4px solid color-mix(in srgb, var(--gantt-bar-color) 50%, transparent);
 }
 
-/* Названия обычных записей: перенос по словам */
 :deep(.gantt-bar__label) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  min-width: 0;
+  overflow: hidden;
   white-space: normal;
-  overflow-wrap: break-word;
   line-height: 1.2;
-  padding: 3px 8px;
+  margin-inline: 8px;
+  padding: 0;
+}
+
+@container (width < 48px) {
+  :deep(.gantt-bar__label) {
+    display: none;
+  }
 }
 
 .task-tooltip {
@@ -800,7 +811,6 @@ onBeforeUnmount(() => {
 }
 
 :deep(.gantt-bar.gantt-bar-central-location) {
-  overflow: visible;
   border-left: 4px solid #dc2626;
   border-right: 4px solid #dc2626;
 }
