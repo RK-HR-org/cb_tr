@@ -46,10 +46,10 @@ const RPC_DEFINITIONS = Object.freeze({
   submit_trainer_activity_change: { args: [['p_change_type', 'text'], ['p_trainer_project_id', 'bigint'], ['p_payload', 'jsonb']], returnsScalar: true },
   approve_activity_change: { args: [['p_request_id', 'bigint']], returnsScalar: false },
   reject_activity_change: { args: [['p_request_id', 'bigint'], ['p_notes', 'text']], returnsScalar: false },
-  count_pending_activity_change_requests: { args: [], returnsScalar: true },
+  count_pending_activity_change_requests: { args: [], returnsScalar: true, returnsType: 'bigint' },
   sync_admin_calendar_event_trainers: { args: [['p_event_ids', 'bigint[]'], ['p_trainer_ids', 'bigint[]']], returnsScalar: false },
-  delete_admin_calendar_events: { args: [['p_event_ids', 'bigint[]']], returnsScalar: true },
-  delete_admin_calendar_event_future_series: { args: [['p_event_id', 'bigint']], returnsScalar: true },
+  delete_admin_calendar_events: { args: [['p_event_ids', 'bigint[]']], returnsScalar: true, returnsType: 'integer' },
+  delete_admin_calendar_event_future_series: { args: [['p_event_id', 'bigint']], returnsScalar: true, returnsType: 'integer' },
   save_program_schedule: { args: [['p_program_project_id', 'bigint'], ['p_start_date', 'date'], ['p_gap_value', 'integer'], ['p_gap_unit', 'text'], ['p_calendar_mode', 'text'], ['p_modules', 'jsonb']], returnsScalar: true },
 })
 
@@ -156,6 +156,8 @@ function quoteIdentifier(identifier) {
 
 function isIntegerField(field) {
   return field === 'id'
+    || field === 'bigint'
+    || field === 'integer'
     || field.endsWith('_id')
     || field === 'duration_days'
     || field === 'module_position'
@@ -292,7 +294,7 @@ async function executeTable(client, request) {
     const valuesSql = rows.map((row) => `(${columns.map((column) => { values.push(row[column] ?? null); return `$${values.length}` }).join(', ')})`).join(', ')
     const conflict = operation === 'upsert' ? ' ON CONFLICT DO UPDATE SET ' + columns.filter((column) => column !== 'id').map((column) => `${quoteIdentifier(column)} = EXCLUDED.${quoteIdentifier(column)}`).join(', ') : ''
     const result = await client.query(`INSERT INTO public.${quoteIdentifier(table)} (${columns.map(quoteIdentifier).join(', ')}) VALUES ${valuesSql}${conflict}${request.returning ? ` RETURNING ${selectedColumns(table, request.select).map(quoteIdentifier).join(', ')}` : ''}`, values)
-    return { data: request.returning ? (request.single ? normalizeDataRow(result.rows[0]) : normalizeDataRows(result.rows)) : null }
+    return { data: request.returning ? (request.single ? normalizeDataRow(result.rows[0]) : normalizeDataRows(result.rows)) : null, count: result.rowCount ?? null }
   }
   const filters = request.filters || []
   if (operation === 'update') {
@@ -301,11 +303,11 @@ async function executeTable(client, request) {
     const set = columns.map((column) => { values.push(payload[column]); return `${quoteIdentifier(column)} = $${values.length}` })
     const where = `${buildFilters(filters, values)}${buildOrFilters(request.or, values, '', filters.length > 0)}`
     const result = await client.query(`UPDATE public.${quoteIdentifier(table)} SET ${set.join(', ')}${where}${request.returning ? ` RETURNING ${selectedColumns(table, request.select).map(quoteIdentifier).join(', ')}` : ''}`, values)
-    return { data: request.returning ? (request.single ? normalizeDataRow(result.rows[0]) : normalizeDataRows(result.rows)) : null }
+    return { data: request.returning ? (request.single ? normalizeDataRow(result.rows[0]) : normalizeDataRows(result.rows)) : null, count: result.rowCount ?? null }
   }
   if (operation === 'delete') {
     const result = await client.query(`DELETE FROM public.${quoteIdentifier(table)}${buildFilters(filters, values)}${buildOrFilters(request.or, values, '', filters.length > 0)}${request.returning ? ' RETURNING id' : ''}`, values)
-    return { data: request.returning ? normalizeDataRows(result.rows) : null }
+    return { data: request.returning ? normalizeDataRows(result.rows) : null, count: result.rowCount ?? null }
   }
   throw new Error('Unsupported data operation')
 }
@@ -331,7 +333,7 @@ async function executeRpc(client, request) {
     if (Number.isInteger(request.rangeFrom) && Number.isInteger(request.rangeTo)) rows = rows.slice(request.rangeFrom, request.rangeTo + 1)
     return { data: normalizeDataRows(rows) }
   }
-  if (definition.returnsScalar) return { data: result.rows[0] ? normalizeDataScalar(Object.values(result.rows[0])[0], 'value') : null }
+  if (definition.returnsScalar) return { data: result.rows[0] ? normalizeDataScalar(Object.values(result.rows[0])[0], definition.returnsType || 'value') : null }
   return { data: null }
 }
 
