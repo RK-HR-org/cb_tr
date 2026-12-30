@@ -302,13 +302,14 @@ async function executeTable(client, request) {
   }
 
   const payload = request.payload
-  const rows = Array.isArray(payload) ? payload : [payload]
-  if (!rows.length || rows.some((row) => !row || typeof row !== 'object' || Array.isArray(row))) throw new Error('Invalid payload')
-  const allowed = new Set(TABLE_COLUMNS[table])
-  for (const row of rows) {
-    if (Object.keys(row).some((key) => !allowed.has(key))) throw new Error('Unsupported payload column')
-  }
+  const filters = request.filters || []
   if (operation === 'insert' || operation === 'upsert') {
+    const rows = Array.isArray(payload) ? payload : [payload]
+    if (!rows.length || rows.some((row) => !row || typeof row !== 'object' || Array.isArray(row))) throw new Error('Invalid payload')
+    const allowed = new Set(TABLE_COLUMNS[table])
+    for (const row of rows) {
+      if (Object.keys(row).some((key) => !allowed.has(key))) throw new Error('Unsupported payload column')
+    }
     const columns = [...new Set(rows.flatMap((row) => Object.keys(row)))]
     if (!columns.length) throw new Error('Empty payload')
     const valuesSql = rows.map((row) => `(${columns.map((column) => { values.push(row[column] ?? null); return `$${values.length}` }).join(', ')})`).join(', ')
@@ -316,8 +317,8 @@ async function executeTable(client, request) {
     const result = await client.query(`INSERT INTO public.${quoteIdentifier(table)} (${columns.map(quoteIdentifier).join(', ')}) VALUES ${valuesSql}${conflict}${request.returning ? ` RETURNING ${selectedColumns(table, request.select).map(quoteIdentifier).join(', ')}` : ''}`, values)
     return { data: request.returning ? (request.single ? normalizeDataRow(result.rows[0]) : normalizeDataRows(result.rows)) : null, count: result.rowCount ?? null }
   }
-  const filters = request.filters || []
   if (operation === 'update') {
+    const allowed = new Set(TABLE_COLUMNS[table])
     const columns = Object.keys(payload || {})
     if (!columns.length || columns.some((column) => !allowed.has(column))) throw new Error('Unsupported payload column')
     const set = columns.map((column) => { values.push(payload[column]); return `${quoteIdentifier(column)} = $${values.length}` })
@@ -326,7 +327,9 @@ async function executeTable(client, request) {
     return { data: request.returning ? (request.single ? normalizeDataRow(result.rows[0]) : normalizeDataRows(result.rows)) : null, count: result.rowCount ?? null }
   }
   if (operation === 'delete') {
-    const result = await client.query(`DELETE FROM public.${quoteIdentifier(table)}${buildFilters(filters, values)}${buildOrFilters(request.or, values, '', filters.length > 0)}${request.returning ? ' RETURNING id' : ''}`, values)
+    const where = `${buildFilters(filters, values)}${buildOrFilters(request.or, values, '', filters.length > 0)}`
+    if (!where.trim()) throw new Error('Delete requires at least one filter')
+    const result = await client.query(`DELETE FROM public.${quoteIdentifier(table)}${where}${request.returning ? ' RETURNING id' : ''}`, values)
     return { data: request.returning ? normalizeDataRows(result.rows) : null, count: result.rowCount ?? null }
   }
   throw new Error('Unsupported data operation')
