@@ -108,6 +108,8 @@ function logDataDiagnostic(request, error) {
     reason: safeDataErrorReason(error),
     resource,
     operation,
+    httpStatus: errorStatus(error),
+    errorType: error?.constructor?.name || typeof error,
   }
   if (sqlState) details.sqlState = sqlState
   for (const field of ['message', 'detail', 'constraint', 'table', 'schema', 'routine']) {
@@ -367,11 +369,11 @@ export function createDataRouter() {
       response.json(result)
     } catch (error) {
       if (response.headersSent) return next(error)
-      if (errorStatus(error) === 500) logDataDiagnostic(request, error)
+      logDataDiagnostic(request, error)
       response.status(errorStatus(error)).json({ error: safeError(error) })
     }
   })
   return router
 }
 
-export { executeRpc, executeTable, userContext }
+export { executeRpc, executeTable, userContext, logDataDiagnostic }
