@@ -46,5 +46,5 @@ begin
 end;
 $$;
 
-grant execute on function public.delete_admin_calendar_events(bigint[]) to authenticated;
-grant execute on function public.delete_admin_calendar_event_future_series(bigint, timestamptz) to authenticated;
+grant execute on function public.delete_admin_calendar_events(bigint[]) to planner_api;
+grant execute on function public.delete_admin_calendar_event_future_series(bigint, timestamptz) to planner_api;
