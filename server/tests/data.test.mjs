@@ -170,4 +170,54 @@ describe('Data API RPC dispatch', () => {
     assert.doesNotMatch(queryText, /(?:= true|= 2)/)
     assert.equal(result.data.length, 9)
   })
+
+  it('accepts a filtered DELETE without a write payload', async () => {
+    let queryText = ''
+    let queryValues = []
+    const client = {
+      async query(text, values) {
+        queryText = text
+        queryValues = values
+        return { rows: [], rowCount: 1 }
+      },
+    }
+
+    const result = await executeTable(client, {
+      kind: 'table',
+      table: 'trainer_projects',
+      operation: 'delete',
+      filters: [{
+        column: 'event_group_id',
+        operator: 'eq',
+        value: 'a26f3ee1-74a4-4a33-b849-c981a1d3c19c',
+      }],
+      order: [],
+    })
+
+    assert.equal(result.count, 1)
+    assert.match(queryText, /DELETE FROM public\."trainer_projects" WHERE "event_group_id" = \$1/)
+    assert.deepEqual(queryValues, ['a26f3ee1-74a4-4a33-b849-c981a1d3c19c'])
+  })
+
+  it('rejects an unfiltered DELETE before touching the database', async () => {
+    let called = false
+    const client = {
+      async query() {
+        called = true
+        return { rows: [] }
+      },
+    }
+
+    await assert.rejects(
+      executeTable(client, {
+        kind: 'table',
+        table: 'trainer_projects',
+        operation: 'delete',
+        filters: [],
+        order: [],
+      }),
+      /Delete requires at least one filter/,
+    )
+    assert.equal(called, false)
+  })
 })
