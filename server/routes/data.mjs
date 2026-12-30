@@ -73,6 +73,20 @@ function safeDataErrorReason(error) {
   return 'data_operation_failure'
 }
 
+function redactDiagnosticText(value) {
+  if (typeof value !== 'string') return undefined
+  return value
+    .replace(/((?:password|passwd|secret|token|authorization|cookie)\s*[=:]\s*)[^\s,;]+/gi, '$1[redacted]')
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[redacted-email]')
+    .replace(/\(([^)]*)\)=\(([^)]*)\)/g, '($1)=([redacted])')
+    .replace(/'(?:[^']|'')*'/g, "'[redacted]'")
+    .slice(0, 1000)
+}
+
+function diagnosticField(error, field) {
+  return redactDiagnosticText(error?.[field])
+}
+
 function logDataDiagnostic(request, error) {
   const body = request.body
   const resource = body?.kind === 'rpc' && typeof body.function === 'string' && Object.hasOwn(RPC_DEFINITIONS, body.function)
@@ -96,6 +110,10 @@ function logDataDiagnostic(request, error) {
     operation,
   }
   if (sqlState) details.sqlState = sqlState
+  for (const field of ['message', 'detail', 'constraint', 'table', 'schema', 'routine']) {
+    const value = diagnosticField(error, field)
+    if (value) details[field] = value
+  }
   console.error(`[data] ${JSON.stringify(details)}`)
 }
 
